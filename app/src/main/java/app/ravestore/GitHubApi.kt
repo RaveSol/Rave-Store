@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * GitHub REST API client. No networking library: HttpURLConnection +
@@ -33,7 +34,12 @@ import java.util.Locale
  */
 object GitHubApi {
 
-    private const val USER_AGENT = "RaveStore/0.8.0 (Android)"
+    private const val USER_AGENT = "RaveStore/1.0.1 (Android)"
+
+    private val inFlightLocks = ConcurrentHashMap<String, Any>()
+
+    private fun seg(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     private const val HOUR = 60L * 60 * 1000
     private const val DAY = 24 * HOUR
 
@@ -290,6 +296,23 @@ object GitHubApi {
         search: Boolean = false,
         web: Boolean = false
     ): ApiResponse {
+        val lock = inFlightLocks.computeIfAbsent(url) { Any() }
+        try {
+            return synchronized(lock) {
+                getLocked(url, ttlMillis, forceRefresh, search, web)
+            }
+        } finally {
+            inFlightLocks.remove(url, lock)
+        }
+    }
+
+    private fun getLocked(
+        url: String,
+        ttlMillis: Long,
+        forceRefresh: Boolean = false,
+        search: Boolean = false,
+        web: Boolean = false
+    ): ApiResponse {
         val cached = readCache(url)
         val now = System.currentTimeMillis()
         if (cached != null && !forceRefresh &&
@@ -459,7 +482,7 @@ object GitHubApi {
             }
         }
         val response = get(
-            "https://api.github.com/repos/$owner/$repo/releases/latest",
+            "https://api.github.com/repos/${seg(owner)}/${seg(repo)}/releases/latest",
             TTL_RELEASE,
             forceRefresh
         )
@@ -497,7 +520,7 @@ object GitHubApi {
         forceRefresh: Boolean
     ): ReleaseInfo {
         // 1) Newest tag from the redirect, without following it.
-        val conn = URL("https://github.com/$owner/$repo/releases/latest")
+        val conn = URL("https://github.com/${seg(owner)}/${seg(repo)}/releases/latest")
             .openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 15_000
@@ -522,9 +545,9 @@ object GitHubApi {
         if (tag.isBlank()) throw LocalizedException(R.string.error_no_release)
 
         // 2) File list from expanded_assets (cached like API calls).
-        val encodedTag = URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+        val encodedTag = seg(tag).replace("+", "%20")
         val assetsResponse = get(
-            "https://github.com/$owner/$repo/releases/expanded_assets/$encodedTag",
+            "https://github.com/${seg(owner)}/${seg(repo)}/releases/expanded_assets/$encodedTag",
             TTL_RELEASE,
             forceRefresh,
             web = true
@@ -546,14 +569,15 @@ object GitHubApi {
                 match.range.last,
                 minOf(html.length, match.range.last + 2000)
             )
-            val sizeMatch = Regex(""">([0-9]+(?:\.[0-9]+)?)\s*(KB|MB|GB)<""")
+            val sizeMatch = Regex(""">([0-9][0-9,]*(?:\.[0-9]+)?)\s*(B|KB|MB|GB|KiB|MiB|GiB)<""")
                 .find(tail)
             val size = if (sizeMatch != null) {
-                val value = sizeMatch.groupValues[1].toDoubleOrNull() ?: 0.0
+                val value = sizeMatch.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0
                 val mult = when (sizeMatch.groupValues[2]) {
-                    "GB" -> 1024.0 * 1024 * 1024
-                    "MB" -> 1024.0 * 1024
-                    else -> 1024.0
+                    "GB", "GiB" -> 1024.0 * 1024 * 1024
+                    "MB", "MiB" -> 1024.0 * 1024
+                    "KB", "KiB" -> 1024.0
+                                else -> 1.0
                 }
                 (value * mult).toLong()
             } else 0L
@@ -571,7 +595,7 @@ object GitHubApi {
         var name = tag
         try {
             val feed = get(
-                "https://github.com/$owner/$repo/releases.atom",
+                "https://github.com/${seg(owner)}/${seg(repo)}/releases.atom",
                 TTL_RELEASE,
                 forceRefresh,
                 web = true
@@ -579,7 +603,7 @@ object GitHubApi {
             if (feed != null) {
                 val entry = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
                     .findAll(feed)
-                    .firstOrNull { "/releases/tag/$encodedTag" in it.value || tag in it.value }
+                    .firstOrNull { "/releases/tag/$encodedTag\"" in it.value || "/releases/tag/$encodedTag<" in it.value || "/releases/tag/$tag\"" in it.value || "/releases/tag/$tag<" in it.value }
                 if (entry != null) {
                     val e = entry.value
                     Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
@@ -623,7 +647,7 @@ object GitHubApi {
      */
     fun fetchReleases(owner: String, repo: String): List<ReleaseOption> {
         val response = get(
-            "https://api.github.com/repos/$owner/$repo/releases?per_page=30",
+            "https://api.github.com/repos/${seg(owner)}/${seg(repo)}/releases?per_page=30",
             TTL_RELEASES
         )
         if (response.status == 404 || response.body == null) {
@@ -663,7 +687,7 @@ object GitHubApi {
     /** Stars/forks/license/dates for the detail page. Null on failure. */
     fun fetchRepoInfo(owner: String, repo: String): RepoInfo? {
         val response = try {
-            get("https://api.github.com/repos/$owner/$repo", TTL_REPO_INFO)
+            get("https://api.github.com/repos/${seg(owner)}/${seg(repo)}", TTL_REPO_INFO)
         } catch (e: Exception) {
             return null
         }
@@ -700,7 +724,7 @@ object GitHubApi {
         for (dir in dirs) {
             val response = try {
                 get(
-                    "https://api.github.com/repos/$owner/$repo/contents/$dir",
+                    "https://api.github.com/repos/${seg(owner)}/${seg(repo)}/contents/${dir.split('/').joinToString("/") { seg(it) }}",
                     TTL_SCREENSHOTS
                 )
             } catch (e: Exception) {
@@ -739,7 +763,7 @@ object GitHubApi {
                                 }
                             }
                             "https://raw.githubusercontent.com/" +
-                                "$owner/$repo/HEAD/" +
+                                "${seg(owner)}/${seg(repo)}/HEAD/" +
                                 resolved.joinToString("/")
                         } else {
                             item.optString("download_url")
