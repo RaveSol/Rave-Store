@@ -566,8 +566,34 @@ object GitHubApi {
                     if (lower.endsWith(".png") || lower.endsWith(".jpg") ||
                         lower.endsWith(".jpeg") || lower.endsWith(".webp")
                     ) {
-                        item.optString("download_url")
-                            .takeIf { it.isNotBlank() }
+                        // Some repos (e.g. Obtainium) keep the real
+                        // images elsewhere and symlink them into
+                        // fastlane; the download URL then returns the
+                        // link target as text, not an image. Resolve
+                        // the target path against this folder.
+                        val target = item.optString("target")
+                        val url = if (item.optString("type") == "symlink" &&
+                            target.isNotBlank()
+                        ) {
+                            val parts = (dir.split('/') +
+                                target.split('/')).toMutableList()
+                            val resolved = mutableListOf<String>()
+                            for (part in parts) {
+                                when (part) {
+                                    "", "." -> Unit
+                                    ".." -> if (resolved.isNotEmpty()) {
+                                        resolved.removeAt(resolved.lastIndex)
+                                    }
+                                    else -> resolved.add(part)
+                                }
+                            }
+                            "https://raw.githubusercontent.com/" +
+                                "$owner/$repo/HEAD/" +
+                                resolved.joinToString("/")
+                        } else {
+                            item.optString("download_url")
+                        }
+                        url.takeIf { it.isNotBlank() }
                             ?.let { named.add(name to it) }
                     }
                 }

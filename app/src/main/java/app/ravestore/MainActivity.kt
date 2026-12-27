@@ -2765,15 +2765,9 @@ private fun DetailScreen(
             GitHubApi.fetchRepoInfo(app.owner, app.repo)
         }
     }
-    // Screenshots are only fetched once the user actually scrolls
-    // towards that section (or the whole page fits on screen), so
-    // opening a detail page and going straight back costs one
-    // request, not three to five.
+    // Screenshots sit near the top of the page, so fetch them
+    // right away (the listing is cached for a week).
     LaunchedEffect(app.id) {
-        snapshotFlow { detailScrollState.value to detailScrollState.maxValue }
-            .first { (value, max) ->
-                value > 150 || (max != Int.MAX_VALUE && max <= 150)
-            }
         screenshots = withContext(Dispatchers.IO) {
             GitHubApi.fetchScreenshots(app.owner, app.repo)
         }
@@ -2893,6 +2887,54 @@ private fun DetailScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(appDescription(app), style = MaterialTheme.typography.bodyLarge)
+
+        // All screenshots from the repo, tap for full screen.
+        // Shown even when the latest release has no APK.
+        if (screenshots.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.screenshots),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                MiniBadge(
+                    screenshots.size.toString(),
+                    MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(screenshots, key = { _, url -> url }) { index, url ->
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(url)
+                            .size(450, 950)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = app.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(150.dp)
+                            .aspectRatio(9f / 19f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable {
+                                UiSounds.tap()
+                                fullscreenShot = index
+                            }
+                    )
+                }
+            }
+        }
         if (!isTracked) {
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedButton(
@@ -3148,54 +3190,6 @@ private fun DetailScreen(
                 }
             }
         }
-        // All screenshots from the repo, tap for full screen.
-        // Shown even when the latest release has no APK.
-        if (screenshots.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(20.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.screenshots),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                MiniBadge(
-                    screenshots.size.toString(),
-                    MaterialTheme.colorScheme.primary
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                itemsIndexed(screenshots, key = { _, url -> url }) { index, url ->
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(url)
-                            .size(450, 950)
-                            .crossfade(false)
-                            .build(),
-                        contentDescription = app.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .width(150.dp)
-                            .aspectRatio(9f / 19f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .clickable {
-                                UiSounds.tap()
-                                fullscreenShot = index
-                            }
-                    )
-                }
-            }
-        }
-
         if (repoInfo != null) {
             val info = repoInfo!!
             Spacer(modifier = Modifier.height(20.dp))
