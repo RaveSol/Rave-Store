@@ -6,7 +6,7 @@ keeping them up to date by hand gets old fast. Rave Store keeps a
 catalog of such apps in one place: you can browse them, install them,
 and see when a new version comes out.
 
-It is still early (v0.4), so expect rough edges.
+It is still early (v0.5), so expect rough edges.
 
 ## What it does
 
@@ -14,13 +14,21 @@ It is still early (v0.4), so expect rough edges.
   descriptions. The catalog ships with the app, so browsing and
   searching work offline.
 - App pages with the latest version, APK size, release date and the
-  release notes, fetched from the GitHub API.
+  release notes, fetched from the GitHub API, plus screenshots and
+  repo facts (stars, forks, license) when the repo provides them.
 - One-tap install. Downloads run in the background with a progress
   notification, so you can leave the page while an APK downloads. When
   it finishes, a popup offers to install it. Android still asks you to
   confirm every install.
 - Update checks for the catalog apps you have installed, with an
-  "update all" button that queues the downloads.
+  "update all" button that queues the downloads. How often checks run
+  (every startup, once a day, or manual only) is up to you.
+- Favorites, curated collections, and a downloads screen with the
+  live queue and your download history.
+- Search with category filters, sorting, and installed/updates-only
+  filters.
+- Export and import your added repos and favorites as JSON, so moving
+  to a new phone does not mean starting over.
 - Add any GitHub repo by link if it publishes an APK in its releases
   and it is not in the catalog yet.
 - First-run setup for language, theme (dark/light), accent color and
@@ -94,8 +102,8 @@ and no account; everything happens on the phone.
   from its version name, you may see a false "update available".
 - Only the latest release is considered; pre-releases are ignored.
 - Split APKs and app bundles are not supported yet.
-- App icons are loaded from each repo's fastlane metadata. Repos
-  without an icon there get a colored letter instead.
+- App icons are loaded from each repo. If an icon cannot be loaded,
+  the repo owner's avatar is shown, and failing that a colored letter.
 - Catalog descriptions are written in English and Turkish; other
   languages show the English text.
 

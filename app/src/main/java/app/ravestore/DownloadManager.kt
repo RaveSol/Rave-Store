@@ -12,7 +12,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+
+private const val PREFS = "rave_store"
+private const val KEY_HISTORY = "download_history_json"
 
 enum class DownloadStatus { QUEUED, DOWNLOADING, DONE, FAILED }
 
@@ -28,6 +33,18 @@ data class DownloadTask(
     val id: String get() = app.id
     val isActive: Boolean
         get() = status == DownloadStatus.QUEUED || status == DownloadStatus.DOWNLOADING
+}
+
+/** A finished/failed download kept for the Downloads history. */
+data class DownloadRecord(
+    val app: CatalogApp,
+    val release: ReleaseInfo,
+    val status: DownloadStatus,
+    val filePath: String?,
+    val error: String?,
+    val finishedAt: Long
+) {
+    val id: String get() = app.id
 }
 
 /**
@@ -46,13 +63,28 @@ object DownloadManager {
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
 
+    private val _history = MutableStateFlow<List<DownloadRecord>>(emptyList())
+    val history: StateFlow<List<DownloadRecord>> = _history.asStateFlow()
+    private var historyLoaded = false
+
     private var appContext: Context? = null
     private var processorJob: Job? = null
     private val cancelledIds = mutableSetOf<String>()
 
-    fun enqueue(context: Context, app: CatalogApp, release: ReleaseInfo) {
+    /** Loads persisted history once; safe to call from any screen. */
+    fun init(context: Context) {
         synchronized(lock) {
             appContext = context.applicationContext
+            if (!historyLoaded) {
+                historyLoaded = true
+                _history.value = loadHistory(context)
+            }
+        }
+    }
+
+    fun enqueue(context: Context, app: CatalogApp, release: ReleaseInfo) {
+        init(context)
+        synchronized(lock) {
             val existing = _tasks.value.firstOrNull { it.id == app.id }
             if (existing != null && (existing.isActive || existing.status == DownloadStatus.DONE)) {
                 return
@@ -84,6 +116,90 @@ object DownloadManager {
     }
 
     fun dismiss(taskId: String) = cancelOrDismiss(taskId)
+
+    fun clearHistory(context: Context) {
+        synchronized(lock) { _history.value = emptyList() }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().remove(KEY_HISTORY).apply()
+    }
+
+    private fun recordHistory(context: Context, record: DownloadRecord) {
+        synchronized(lock) {
+            _history.value = (listOf(record) +
+                _history.value.filterNot { it.id == record.id }).take(50)
+        }
+        saveHistory(context)
+    }
+
+    private fun saveHistory(context: Context) {
+        try {
+            val array = JSONArray()
+            _history.value.forEach { r ->
+                array.put(
+                    JSONObject()
+                        .put("name", r.app.name).put("owner", r.app.owner)
+                        .put("repo", r.app.repo).put("category", r.app.category)
+                        .put("description", r.app.description)
+                        .put("descriptionEn", r.app.descriptionEn)
+                        .put("packageName", r.app.packageName)
+                        .put("iconUrl", r.app.iconUrl)
+                        .put("tag", r.release.tag).put("releaseName", r.release.name)
+                        .put("publishedAt", r.release.publishedAt)
+                        .put("apkName", r.release.apkName)
+                        .put("apkSizeBytes", r.release.apkSizeBytes)
+                        .put("downloadUrl", r.release.downloadUrl)
+                        .put("status", r.status.name)
+                        .put("filePath", r.filePath ?: "")
+                        .put("error", r.error ?: "")
+                        .put("finishedAt", r.finishedAt)
+                )
+            }
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_HISTORY, array.toString()).apply()
+        } catch (e: Exception) {
+            // History is best-effort.
+        }
+    }
+
+    private fun loadHistory(context: Context): List<DownloadRecord> {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_HISTORY, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { i ->
+                val o = array.getJSONObject(i)
+                DownloadRecord(
+                    app = CatalogApp(
+                        name = o.optString("name"), owner = o.optString("owner"),
+                        repo = o.optString("repo"),
+                        category = o.optString("category", "Diğer"),
+                        description = o.optString("description"),
+                        descriptionEn = o.optString("descriptionEn"),
+                        packageName = o.optString("packageName"),
+                        iconUrl = o.optString("iconUrl")
+                    ),
+                    release = ReleaseInfo(
+                        tag = o.optString("tag"), name = o.optString("releaseName"),
+                        publishedAt = o.optString("publishedAt"), notes = "",
+                        apkName = o.optString("apkName"),
+                        apkSizeBytes = o.optLong("apkSizeBytes"),
+                        downloadUrl = o.optString("downloadUrl")
+                    ),
+                    status = try {
+                        DownloadStatus.valueOf(o.optString("status"))
+                    } catch (e: Exception) {
+                        DownloadStatus.FAILED
+                    },
+                    filePath = o.optString("filePath").ifBlank { null },
+                    error = o.optString("error").ifBlank { null },
+                    finishedAt = o.optLong("finishedAt")
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
 
     private fun update(taskId: String, transform: (DownloadTask) -> DownloadTask) {
         synchronized(lock) {
@@ -146,6 +262,13 @@ object DownloadManager {
                         filePath = file.absolutePath
                     )
                 }
+                recordHistory(
+                    context,
+                    DownloadRecord(
+                        next.app, next.release, DownloadStatus.DONE,
+                        file.absolutePath, null, System.currentTimeMillis()
+                    )
+                )
                 DownloadNotifications.showDone(context, next.app.name)
             } catch (e: CancellationException) {
                 // Cancelled: the entry was already removed from the list.
@@ -156,6 +279,13 @@ object DownloadManager {
                 update(next.id) {
                     it.copy(status = DownloadStatus.FAILED, error = message)
                 }
+                recordHistory(
+                    context,
+                    DownloadRecord(
+                        next.app, next.release, DownloadStatus.FAILED,
+                        null, message, System.currentTimeMillis()
+                    )
+                )
                 DownloadNotifications.showFailed(context, next.app.name, message)
             }
         }

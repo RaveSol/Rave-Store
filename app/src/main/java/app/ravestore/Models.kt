@@ -40,6 +40,15 @@ data class ReleaseInfo(
     val downloadUrl: String
 )
 
+/** Public repo facts shown on the detail page. */
+data class RepoInfo(
+    val stars: Int,
+    val forks: Int,
+    val license: String,
+    val createdAt: String,
+    val pushedAt: String
+)
+
 /**
  * An error whose message is a string resource, so it can be shown in the
  * user's language wherever it surfaces (UI, popup, notification). The

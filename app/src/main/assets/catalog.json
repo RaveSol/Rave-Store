@@ -81,7 +81,7 @@
       "description": "Açık kaynak podcast oynatıcı ve yöneticisi.",
       "descriptionEn": "Open-source podcast player and manager.",
       "packageName": "de.danoeh.antennapod",
-      "iconUrl": "https://raw.githubusercontent.com/AntennaPod/AntennaPod/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/AntennaPod/AntennaPod/HEAD/ui/common/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
       "featured": false,
       "popular": true
     },
@@ -93,7 +93,7 @@
       "description": "KeePass uyumlu, çevrimdışı şifre yöneticisi.",
       "descriptionEn": "Offline, KeePass-compatible password manager.",
       "packageName": "com.kunzisoft.keepass.libre",
-      "iconUrl": "https://raw.githubusercontent.com/Kunzisoft/KeePassDX/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/Kunzisoft/KeePassDX/HEAD/src/libre/fastlane/metadata/android/en-US/images/icon.png",
       "featured": false,
       "popular": true
     },
@@ -123,13 +123,13 @@
     },
     {
       "name": "Amaze File Manager",
-      "owner": "AmazeFileManager",
+      "owner": "TeamAmaze",
       "repo": "AmazeFileManager",
       "category": "Dosya",
       "description": "Hafif dosya yöneticisi; arşiv, FTP ve kök erişimi desteği.",
       "descriptionEn": "Lightweight file manager with archive, FTP and root support.",
       "packageName": "com.amaze.filemanager",
-      "iconUrl": "https://raw.githubusercontent.com/AmazeFileManager/AmazeFileManager/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/TeamAmaze/AmazeFileManager/HEAD/fastlane/metadata/android/en-US/images/icon.png",
       "featured": false,
       "popular": false
     },
@@ -225,7 +225,7 @@
       "description": "Spotify arayüzüyle ücretsiz müzik dinleme istemcisi.",
       "descriptionEn": "Free music listening client with a Spotify-style interface.",
       "packageName": "oss.krtirtho.spotube",
-      "iconUrl": "https://raw.githubusercontent.com/KRTirtho/spotube/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/KRTirtho/spotube/HEAD/metadata/en-US/images/icon.png",
       "featured": true,
       "popular": false
     },
@@ -237,7 +237,7 @@
       "description": "Mozilla'nın açık kaynak e-posta uygulaması (K-9 tabanlı).",
       "descriptionEn": "Mozilla's open-source email app, based on K-9.",
       "packageName": "net.thunderbird.android",
-      "iconUrl": "https://raw.githubusercontent.com/thunderbird/thunderbird-android/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/thunderbird/thunderbird-android/HEAD/app-metadata/net.thunderbird.android/en-US/images/icon.png",
       "featured": false,
       "popular": false
     },
@@ -249,7 +249,7 @@
       "description": "Kendi sunucunda çalışan, Google Fotoğraflar alternatifi fotoğraf yedeği.",
       "descriptionEn": "Self-hosted photo backup, an alternative to Google Photos.",
       "packageName": "app.alextran.immich",
-      "iconUrl": "https://raw.githubusercontent.com/immich-app/immich/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/immich-app/immich/HEAD/mobile/android/fastlane/metadata/android/en-US/images/icon.png",
       "featured": true,
       "popular": true
     },
@@ -273,7 +273,7 @@
       "description": "Çevrimdışı harita ve navigasyon; reklamsız, gizlilik odaklı.",
       "descriptionEn": "Offline maps and navigation; ad-free and privacy-focused.",
       "packageName": "app.organicmaps",
-      "iconUrl": "https://raw.githubusercontent.com/organicmaps/organicmaps/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/organicmaps/organicmaps/HEAD/android/libs/branding/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
       "featured": true,
       "popular": false
     },
@@ -285,7 +285,7 @@
       "description": "Kendi bulut sunucundaki dosyalara telefondan erişim ve yedekleme.",
       "descriptionEn": "Access and back up files on your own cloud server from your phone.",
       "packageName": "com.nextcloud.client",
-      "iconUrl": "https://raw.githubusercontent.com/nextcloud/android/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/nextcloud/android/HEAD/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
       "featured": false,
       "popular": true
     },
@@ -321,7 +321,7 @@
       "description": "Signal tabanlı, sertleştirilmiş ve gizlilik odaklı mesajlaşma.",
       "descriptionEn": "Hardened, privacy-focused messaging based on Signal.",
       "packageName": "im.molly.app",
-      "iconUrl": "https://raw.githubusercontent.com/mollyim/mollyim-android/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://github.com/mollyim.png?size=256",
       "featured": false,
       "popular": false
     },
@@ -345,7 +345,7 @@
       "description": "Gizlilik odaklı, açık kaynak e-posta istemcisi.",
       "descriptionEn": "Privacy-focused, open-source email client.",
       "packageName": "eu.faircode.email",
-      "iconUrl": "https://raw.githubusercontent.com/M66B/FairEmail/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/M66B/FairEmail/HEAD/metadata/en-US/images/icon.png",
       "featured": false,
       "popular": false
     },
@@ -369,7 +369,7 @@
       "description": "Hesapsız kullanılabilen, gizlilik odaklı VPN istemcisi.",
       "descriptionEn": "Privacy-focused VPN client that works without an account.",
       "packageName": "net.mullvad.mullvadvpn",
-      "iconUrl": "https://raw.githubusercontent.com/mullvad/mullvadvpn-app/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/mullvad/mullvadvpn-app/HEAD/android/lib/ui/resource/src/main/res-release/drawable-xxxhdpi/logo_icon.png",
       "featured": false,
       "popular": false
     },
@@ -381,7 +381,7 @@
       "description": "Reklam engelleme ve gizlilik özellikleriyle Chromium tabanlı tarayıcı.",
       "descriptionEn": "Chromium-based browser with ad blocking and privacy features.",
       "packageName": "org.cromite.cromite",
-      "iconUrl": "https://raw.githubusercontent.com/uazo/cromite/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://github.com/uazo.png?size=256",
       "featured": false,
       "popular": false
     },
@@ -393,7 +393,7 @@
       "description": "Dosyaları cihazların arasında bulutsuz, doğrudan eşitleme.",
       "descriptionEn": "Sync files directly between your devices, no cloud involved.",
       "packageName": "com.nutomic.syncthingandroid",
-      "iconUrl": "https://raw.githubusercontent.com/syncthing/syncthing-android/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/syncthing/syncthing-android/HEAD/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
       "featured": false,
       "popular": false
     },
@@ -441,7 +441,7 @@
       "description": "Uygulamalara kök erişimsiz sistem API'leri kullanma imkânı verir.",
       "descriptionEn": "Lets apps use system APIs without root access.",
       "packageName": "moe.shizuku.privileged.api",
-      "iconUrl": "https://raw.githubusercontent.com/RikkaApps/Shizuku/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/RikkaApps/Shizuku/HEAD/manager/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
       "featured": false,
       "popular": false
     },
@@ -453,7 +453,7 @@
       "description": "Kişi ve takvimleri CalDAV/CardDAV ile eşitleme.",
       "descriptionEn": "Sync contacts and calendars with CalDAV/CardDAV.",
       "packageName": "at.bitfire.davdroid",
-      "iconUrl": "https://raw.githubusercontent.com/bitfireAT/davx5-ose/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/bitfireAT/davx5-ose/HEAD/core/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
       "featured": false,
       "popular": false
     }

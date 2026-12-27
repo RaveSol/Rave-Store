@@ -19,7 +19,7 @@ object GitHubApi {
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.4.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.5.0 (Android)")
         try {
             val code = conn.responseCode
             if (code == 404) throw LocalizedException(R.string.error_no_release)
@@ -43,6 +43,101 @@ object GitHubApi {
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun getJson(url: String): String? {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.5.0 (Android)")
+        return try {
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // Small in-memory caches so reopening a detail page is instant and
+    // does not burn the unauthenticated API budget.
+    private val repoInfoCache = mutableMapOf<String, RepoInfo?>()
+    private val screenshotCache = mutableMapOf<String, List<String>>()
+
+    /** Stars/forks/license/dates for the detail page. Null on failure. */
+    fun fetchRepoInfo(owner: String, repo: String): RepoInfo? {
+        val key = "$owner/$repo"
+        synchronized(repoInfoCache) {
+            if (key in repoInfoCache) return repoInfoCache[key]
+        }
+        val body = getJson("https://api.github.com/repos/$owner/$repo")
+        val info = body?.let {
+            try {
+                val json = JSONObject(it)
+                RepoInfo(
+                    stars = json.optInt("stargazers_count"),
+                    forks = json.optInt("forks_count"),
+                    license = json.optJSONObject("license")
+                        ?.optString("spdx_id")?.takeIf { id -> id != "NOASSERTION" } ?: "",
+                    createdAt = json.optString("created_at").take(10),
+                    pushedAt = json.optString("pushed_at").take(10)
+                )
+            } catch (e: Exception) {
+                null
+            }
+        }
+        synchronized(repoInfoCache) { repoInfoCache[key] = info }
+        return info
+    }
+
+    /**
+     * Phone screenshots from the repo's fastlane metadata, if any.
+     * Tries the common layouts; returns an empty list when there are
+     * none (the detail page then hides the section).
+     */
+    fun fetchScreenshots(owner: String, repo: String): List<String> {
+        val key = "$owner/$repo"
+        synchronized(screenshotCache) {
+            screenshotCache[key]?.let { return it }
+        }
+        val dirs = listOf(
+            "fastlane/metadata/android/en-US/images/phoneScreenshots",
+            "fastlane/metadata/en-US/images/phoneScreenshots",
+            "metadata/en-US/images/phoneScreenshots"
+        )
+        var result: List<String> = emptyList()
+        for (dir in dirs) {
+            val body = getJson(
+                "https://api.github.com/repos/$owner/$repo/contents/$dir"
+            ) ?: continue
+            try {
+                val array = org.json.JSONArray(body)
+                val urls = mutableListOf<String>()
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    val name = item.optString("name").lowercase()
+                    if (name.endsWith(".png") || name.endsWith(".jpg") ||
+                        name.endsWith(".jpeg") || name.endsWith(".webp")
+                    ) {
+                        item.optString("download_url")
+                            .takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                    }
+                }
+                if (urls.isNotEmpty()) {
+                    result = urls.sorted().take(10)
+                    break
+                }
+            } catch (e: Exception) {
+                // Try the next layout.
+            }
+        }
+        synchronized(screenshotCache) { screenshotCache[key] = result }
+        return result
     }
 
     /**

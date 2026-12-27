@@ -1,7 +1,11 @@
 package app.ravestore
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -21,7 +25,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -63,6 +70,15 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Info
@@ -93,6 +109,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -110,6 +128,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -120,12 +139,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -133,6 +154,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -140,8 +162,9 @@ import java.io.File
 import java.util.Locale
 
 /*
- * Rave identity: black background + selectable accent color (light
- * blue by default, from the Rave theme).
+ * Rave identity: graphite grey layered on black, thin borders and
+ * tone differences instead of shadows; selectable accent color
+ * (neutral grey by default).
  */
 private val RaveBadgeGreen = Color(0xFF9BE15D)
 
@@ -155,13 +178,13 @@ private fun raveColorScheme(settings: UserSettings): ColorScheme {
             onSecondary = accent.onColor,
             tertiary = RaveBadgeGreen,
             onTertiary = Color(0xFF1E3305),
-            background = Color(0xFF000000),
-            onBackground = Color.White,
-            surface = Color(0xFF101216),
-            onSurface = Color.White,
-            surfaceVariant = Color(0xFF1B1E24),
-            onSurfaceVariant = Color(0xFFA7ADB8),
-            outline = Color(0xFF343943)
+            background = Color(0xFF0B0C0E),
+            onBackground = Color(0xFFF2F3F5),
+            surface = Color(0xFF16181C),
+            onSurface = Color(0xFFF2F3F5),
+            surfaceVariant = Color(0xFF21242A),
+            onSurfaceVariant = Color(0xFFB0B5BF),
+            outline = Color(0xFF31353E)
         )
     } else {
         lightColorScheme(
@@ -171,13 +194,13 @@ private fun raveColorScheme(settings: UserSettings): ColorScheme {
             onSecondary = accent.onColor,
             tertiary = Color(0xFF3E7C1F),
             onTertiary = Color.White,
-            background = Color(0xFFF6F8FB),
-            onBackground = Color(0xFF101216),
+            background = Color(0xFFF1F2F4),
+            onBackground = Color(0xFF14161A),
             surface = Color.White,
-            onSurface = Color(0xFF101216),
-            surfaceVariant = Color(0xFFE3E8F0),
-            onSurfaceVariant = Color(0xFF4A5260),
-            outline = Color(0xFFB9C2D0)
+            onSurface = Color(0xFF14161A),
+            surfaceVariant = Color(0xFFE4E6EA),
+            onSurfaceVariant = Color(0xFF4C5158),
+            outline = Color(0xFFC6CAD1)
         )
     }
 }
@@ -198,8 +221,8 @@ private fun colorFor(key: String): Color {
 private fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = tween(140),
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = tween(90),
         label = "pressScale"
     )
     return this.graphicsLayer {
@@ -283,6 +306,30 @@ private sealed interface Route {
     data class Detail(val app: CatalogApp) : Route
     data object AddRepo : Route
     data object Settings : Route
+    data object Downloads : Route
+    data class CollectionRoute(val collection: Collection) : Route
+}
+
+/** Curated collections built from catalog categories. */
+private enum class Collection(
+    val titleRes: Int,
+    val descRes: Int,
+    val icon: ImageVector,
+    val categories: Set<String>
+) {
+    PRIVACY(
+        R.string.collection_privacy, R.string.collection_privacy_desc,
+        Icons.Filled.Shield, setOf("Güvenlik", "İletişim")
+    ),
+    MEDIA(
+        R.string.collection_media, R.string.collection_media_desc,
+        Icons.Filled.Movie, setOf("Medya", "Haber")
+    ),
+    PRODUCTIVITY(
+        R.string.collection_productivity, R.string.collection_productivity_desc,
+        Icons.Filled.WorkspacePremium,
+        setOf("Araçlar", "Dosya", "Klavye", "Eğitim")
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -301,6 +348,23 @@ private fun RaveStoreApp(
     var detailAppId by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddRepo by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showDownloads by rememberSaveable { mutableStateOf(false) }
+    var collectionName by rememberSaveable { mutableStateOf<String?>(null) }
+    val collection = Collection.entries.firstOrNull { it.name == collectionName }
+
+    fun toggleFavorite(app: CatalogApp) {
+        val favorites = settings.favorites
+        onSettingsChange(
+            settings.copy(
+                favorites = if (app.id in favorites) {
+                    favorites - app.id
+                } else {
+                    favorites + app.id
+                }
+            )
+        )
+    }
+    LaunchedEffect(Unit) { DownloadManager.init(context) }
     var searchCategory by rememberSaveable { mutableStateOf("Tümü") }
     var catalogVersion by remember { mutableStateOf(0) }
     val apps = remember(catalogVersion) {
@@ -347,12 +411,23 @@ private fun RaveStoreApp(
                 )
             }
             checkingUpdates = false
+            onSettingsChange(
+                settings.copy(lastUpdateCheckAt = System.currentTimeMillis())
+            )
         }
     }
 
-    // One update check at startup (depends on the user preference)
-    LaunchedEffect(apps, settings.updateCheckEnabled) {
-        if (settings.updateCheckEnabled && installedApps.isNotEmpty()) {
+    // Automatic update check, per the frequency preference:
+    // every startup, once a day, or never (manual only).
+    LaunchedEffect(apps, settings.updateFrequency) {
+        val due = when (settings.updateFrequency) {
+            UpdateFrequency.STARTUP -> true
+            UpdateFrequency.DAILY ->
+                System.currentTimeMillis() - settings.lastUpdateCheckAt >
+                    24L * 60 * 60 * 1000
+            UpdateFrequency.OFF -> false
+        }
+        if (due && installedApps.isNotEmpty()) {
             checkUpdates(installedApps)
         }
     }
@@ -365,14 +440,28 @@ private fun RaveStoreApp(
     val route: Route = when {
         detailApp != null -> Route.Detail(detailApp!!)
         showAddRepo -> Route.AddRepo
+        showDownloads -> Route.Downloads
+        collection != null -> Route.CollectionRoute(collection)
         showSettings -> Route.Settings
         else -> Route.TabRoute(tab)
     }
 
-    BackHandler(enabled = route !is Route.TabRoute) {
+    fun closeSubScreens() {
         openDetail(null)
         showAddRepo = false
         showSettings = false
+        showDownloads = false
+        collectionName = null
+    }
+
+    BackHandler(enabled = route !is Route.TabRoute) {
+        // From a detail page opened inside a collection/downloads,
+        // back returns there instead of jumping to a tab.
+        if (detailApp != null && (collection != null || showDownloads)) {
+            openDetail(null)
+        } else {
+            closeSubScreens()
+        }
     }
 
     Scaffold(
@@ -386,9 +475,7 @@ private fun RaveStoreApp(
                             selected = tab == t && route is Route.TabRoute,
                             onClick = {
                                 tabName = t.name
-                                openDetail(null)
-                                showAddRepo = false
-                                showSettings = false
+                                closeSubScreens()
                             },
                             icon = {
                                 if (t == Tab.MY_APPS && updateCount > 0) {
@@ -426,37 +513,29 @@ private fun RaveStoreApp(
                         is Route.Detail -> "detail-${r.app.id}"
                         Route.AddRepo -> "add"
                         Route.Settings -> "settings"
+                        Route.Downloads -> "downloads"
+                        is Route.CollectionRoute -> "collection-${r.collection}"
                     }
                 },
                 transitionSpec = {
                     val initial = initialState
                     val target = targetState
                     when {
-                        // Detail/sub-screen opens: slide up + fade
+                        // Tab switch: near-instant short fade, content
+                        // is already composed and cached.
+                        initial is Route.TabRoute && target is Route.TabRoute ->
+                            fadeIn(tween(120)).togetherWith(fadeOut(tween(80)))
+                        // Sub-screen opens: quick slide + fade
                         target !is Route.TabRoute && initial is Route.TabRoute ->
-                            (slideInVertically(tween(300)) { it / 8 } + fadeIn(tween(300)))
-                                .togetherWith(fadeOut(tween(200)))
-                        // Going back
+                            (slideInVertically(tween(220)) { it / 10 } + fadeIn(tween(220)))
+                                .togetherWith(fadeOut(tween(120)))
                         target is Route.TabRoute && initial !is Route.TabRoute ->
-                            fadeIn(tween(260))
+                            fadeIn(tween(160))
                                 .togetherWith(
-                                    slideOutVertically(tween(260)) { it / 8 } +
-                                        fadeOut(tween(220))
+                                    slideOutVertically(tween(200)) { it / 10 } +
+                                        fadeOut(tween(140))
                                 )
-                        // Tab switch: horizontal slide in travel direction
-                        initial is Route.TabRoute && target is Route.TabRoute -> {
-                            val forward = target.tab.ordinal > initial.tab.ordinal
-                            val enterOffset: (Int) -> Int =
-                                { if (forward) it / 6 else -it / 6 }
-                            val exitOffset: (Int) -> Int =
-                                { if (forward) -it / 6 else it / 6 }
-                            (slideInHorizontally(tween(280), enterOffset) + fadeIn(tween(280)))
-                                .togetherWith(
-                                    slideOutHorizontally(tween(240), exitOffset) +
-                                        fadeOut(tween(200))
-                                )
-                        }
-                        else -> fadeIn(tween(260)).togetherWith(fadeOut(tween(200)))
+                        else -> fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
                     }
                 },
                 label = "route"
@@ -464,7 +543,22 @@ private fun RaveStoreApp(
                 when (current) {
                     is Route.Detail -> DetailScreen(
                         app = current.app,
+                        isFavorite = current.app.id in settings.favorites,
+                        onToggleFavorite = { toggleFavorite(current.app) },
                         onBack = { openDetail(null) }
+                    )
+                    Route.Downloads -> DownloadsScreen(
+                        onOpen = { openDetail(it) },
+                        onBack = { showDownloads = false }
+                    )
+                    is Route.CollectionRoute -> CollectionScreen(
+                        collection = current.collection,
+                        apps = apps.filter { it.category in current.collection.categories },
+                        favorites = settings.favorites,
+                        installedIds = installedApps.map { it.first.id }.toSet(),
+                        onOpen = { openDetail(it) },
+                        onToggleFavorite = { toggleFavorite(it) },
+                        onBack = { collectionName = null }
                     )
                     Route.AddRepo -> AddRepoScreen(
                         onBack = { showAddRepo = false },
@@ -478,8 +572,14 @@ private fun RaveStoreApp(
                     Route.Settings -> SettingsScreen(
                         settings = settings,
                         categories = apps.map { it.category }.distinct().sorted(),
+                        customCount = apps.count { it.category == "Eklediklerim" },
                         onSettingsChange = onSettingsChange,
                         onLanguageChange = onLanguageChange,
+                        onOpenDownloads = {
+                            showSettings = false
+                            showDownloads = true
+                        },
+                        onCatalogChanged = { catalogVersion++ },
                         onBack = { showSettings = false }
                     )
                     is Route.TabRoute -> when (current.tab) {
@@ -487,7 +587,9 @@ private fun RaveStoreApp(
                             apps = apps,
                             settings = settings,
                             updateCount = updateCount,
+                            installedIds = installedApps.map { it.first.id }.toSet(),
                             onOpen = { openDetail(it) },
+                            onToggleFavorite = { toggleFavorite(it) },
                             onSearchClick = { tabName = Tab.SEARCH.name },
                             onAddRepo = { showAddRepo = true },
                             onSettings = { showSettings = true },
@@ -495,21 +597,33 @@ private fun RaveStoreApp(
                                 searchCategory = category
                                 tabName = Tab.SEARCH.name
                             },
+                            onCollection = { collectionName = it.name },
                             onMyApps = { tabName = Tab.MY_APPS.name }
                         )
                         Tab.SEARCH -> SearchScreen(
                             apps = apps,
                             initialCategory = searchCategory,
+                            favorites = settings.favorites,
+                            installedIds = installedApps.map { it.first.id }.toSet(),
+                            updateIds = installedApps.filter { (app, version) ->
+                                val r = updateResults[app.id]
+                                r != null && Installer.hasUpdate(version, r.tag)
+                            }.map { it.first.id }.toSet(),
                             onOpen = { openDetail(it) },
+                            onToggleFavorite = { toggleFavorite(it) },
                             onAddRepo = { showAddRepo = true }
                         )
                         Tab.MY_APPS -> MyAppsScreen(
+                            apps = apps,
+                            favorites = settings.favorites,
                             installedApps = installedApps,
                             updateResults = updateResults,
                             checking = checkingUpdates,
                             checkError = checkError,
                             onCheck = { checkUpdates(installedApps) },
                             onOpen = { openDetail(it) },
+                            onToggleFavorite = { toggleFavorite(it) },
+                            onDownloads = { showDownloads = true },
                             onSettings = { showSettings = true }
                         )
                     }
@@ -691,39 +805,88 @@ private fun DownloadOverlay() {
     }
 }
 
-/** App icon: iconUrl via Coil, colored letter avatar if it fails to load. */
+/**
+ * App icon with a fallback chain: the catalog icon, then the repo
+ * owner's GitHub avatar, then a colored letter. Coil caches in
+ * memory and on disk, and requests are sized to the slot so lists
+ * stay fast; the letter behind the image is the placeholder.
+ */
 @Composable
 private fun AppIcon(app: CatalogApp, size: Dp) {
-    var failed by remember(app.id, app.iconUrl) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    var stage by remember(app.id, app.iconUrl) { mutableStateOf(0) }
     val shape = RoundedCornerShape(size * 0.24f)
+    val avatarUrl = "https://github.com/${app.owner}.png?size=256"
+    val url = when (stage) {
+        0 -> app.iconUrl.takeIf { it.isNotBlank() } ?: avatarUrl
+        1 -> avatarUrl.takeIf { it != app.iconUrl }
+        else -> null
+    }
     Box(
         modifier = Modifier
             .size(size)
             .clip(shape)
-            .background(colorFor(app.id)),
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = app.name.take(1).uppercase(),
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            style = if (size >= 72.dp) {
-                MaterialTheme.typography.headlineMedium
-            } else {
-                MaterialTheme.typography.titleMedium
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colorFor(app.id).copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = app.name.take(1).uppercase(),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                style = if (size >= 72.dp) {
+                    MaterialTheme.typography.headlineMedium
+                } else {
+                    MaterialTheme.typography.titleMedium
+                }
+            )
+        }
+        if (url != null) {
+            val px = with(density) { size.roundToPx() }.coerceAtLeast(48)
+            val request = remember(url, px) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(px)
+                    .memoryCacheKey(url)
+                    .diskCacheKey(url)
+                    .crossfade(false)
+                    .build()
             }
-        )
-        if (app.iconUrl.isNotBlank() && !failed) {
             AsyncImage(
-                model = app.iconUrl,
+                model = request,
                 contentDescription = app.name,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(shape),
                 contentScale = ContentScale.Crop,
-                onError = { failed = true }
+                onError = { stage++ }
             )
         }
+    }
+}
+
+/** Small pill badge (category / installed / update). */
+@Composable
+private fun MiniBadge(text: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = color.copy(alpha = 0.16f)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -789,51 +952,91 @@ private fun AppTile(app: CatalogApp, onClick: () -> Unit) {
     }
 }
 
-/** List row with icon (Search / My Apps / Discover bottom list). */
+/**
+ * List row as a layered grey card: icon, name, description,
+ * category badge, optional status badge and favorite toggle.
+ */
 @Composable
 private fun AppRow(
     app: CatalogApp,
     subtitle: String,
     trailing: String? = null,
     trailingColor: Color? = null,
+    isFavorite: Boolean? = null,
+    onToggleFavorite: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
-    Row(
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
             .pressScale(interaction)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        AppIcon(app = app, size = 52.dp)
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = app.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (trailing != null) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = trailing,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = trailingColor ?: MaterialTheme.colorScheme.primary
-            )
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppIcon(app = app, size = 54.dp)
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = app.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MiniBadge(
+                        categoryLabel(app.category),
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (trailing != null) {
+                        MiniBadge(
+                            trailing,
+                            trailingColor ?: MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+            if (isFavorite != null && onToggleFavorite != null) {
+                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        if (isFavorite) {
+                            Icons.Filled.Favorite
+                        } else {
+                            Icons.Filled.FavoriteBorder
+                        },
+                        contentDescription = stringResource(
+                            if (isFavorite) {
+                                R.string.favorite_remove
+                            } else {
+                                R.string.favorite_add
+                            }
+                        ),
+                        tint = if (isFavorite) {
+                            Color(0xFFFF8FAB)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -895,13 +1098,19 @@ private fun DiscoverScreen(
     apps: List<CatalogApp>,
     settings: UserSettings,
     updateCount: Int,
+    installedIds: Set<String>,
     onOpen: (CatalogApp) -> Unit,
+    onToggleFavorite: (CatalogApp) -> Unit,
     onSearchClick: () -> Unit,
     onAddRepo: () -> Unit,
     onSettings: () -> Unit,
     onCategory: (String) -> Unit,
+    onCollection: (Collection) -> Unit,
     onMyApps: () -> Unit
 ) {
+    val favoriteApps = remember(apps, settings.favorites) {
+        apps.filter { it.id in settings.favorites }
+    }
     val featured = remember(apps) { apps.filter { it.featured } }
     val popular = remember(apps) { apps.filter { it.popular } }
     val fresh = remember(apps) {
@@ -1020,6 +1229,85 @@ private fun DiscoverScreen(
             }
         }
 
+        // Favorites
+        if (favoriteApps.isNotEmpty()) {
+            item { SectionHeader(stringResource(R.string.section_favorites)) }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(favoriteApps, key = { "fav-${it.id}" }) { app ->
+                        AppTile(app = app, onClick = { onOpen(app) })
+                    }
+                }
+            }
+        }
+
+        // Collections
+        item { SectionHeader(stringResource(R.string.section_collections)) }
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(Collection.entries, key = { "col-${it.name}" }) { collection ->
+                    val count = apps.count { it.category in collection.categories }
+                    val interaction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = { onCollection(collection) },
+                        interactionSource = interaction,
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .width(248.dp)
+                            .pressScale(interaction)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    collection.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = stringResource(collection.titleRes),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = stringResource(collection.descRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            MiniBadge(
+                                pluralStringResource(
+                                    R.plurals.app_count, count, count
+                                ),
+                                MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Based on interests (if picked during setup)
         if (forYou.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.section_for_you)) }
@@ -1035,7 +1323,8 @@ private fun DiscoverScreen(
             }
         }
 
-        // Featured: horizontal, compact cards
+        // Featured: large graphite cards with icon, description,
+        // badges and a view button
         if (featured.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.section_featured)) }
             item {
@@ -1045,57 +1334,106 @@ private fun DiscoverScreen(
                 ) {
                     items(featured, key = { "feat-${it.id}" }) { app ->
                         val interaction = remember { MutableInteractionSource() }
-                        Card(
+                        val gradient = Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.surface
+                            )
+                        )
+                        Surface(
                             onClick = { onOpen(app) },
                             interactionSource = interaction,
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp, MaterialTheme.colorScheme.outline
+                            ),
                             modifier = Modifier
-                                .width(216.dp)
-                                .height(118.dp)
-                                .pressScale(interaction),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            )
+                                .width(300.dp)
+                                .pressScale(interaction)
                         ) {
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(5.dp)
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.primary)
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(14.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        AppIcon(app = app, size = 48.dp)
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(
-                                                text = app.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = categoryLabel(app.category),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
+                            Column(
+                                modifier = Modifier
+                                    .background(gradient)
+                                    .padding(18.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AppIcon(app = app, size = 64.dp)
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = app.name,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = app.id,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme
+                                                .onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Text(
-                                        text = appDescription(app),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                    IconButton(
+                                        onClick = { onToggleFavorite(app) },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        val fav = app.id in settings.favorites
+                                        Icon(
+                                            if (fav) {
+                                                Icons.Filled.Favorite
+                                            } else {
+                                                Icons.Filled.FavoriteBorder
+                                            },
+                                            contentDescription = stringResource(
+                                                if (fav) {
+                                                    R.string.favorite_remove
+                                                } else {
+                                                    R.string.favorite_add
+                                                }
+                                            ),
+                                            tint = if (fav) {
+                                                Color(0xFFFF8FAB)
+                                            } else {
+                                                MaterialTheme.colorScheme
+                                                    .onSurfaceVariant
+                                            }
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = appDescription(app),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    MiniBadge(
+                                        categoryLabel(app.category),
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (app.id in installedIds) {
+                                        MiniBadge(
+                                            stringResource(R.string.badge_installed),
+                                            RaveBadgeGreen
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Button(
+                                        onClick = { onOpen(app) },
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text(stringResource(R.string.view_details))
+                                    }
                                 }
                             }
                         }
@@ -1104,39 +1442,57 @@ private fun DiscoverScreen(
             }
         }
 
-        // Categories: compact chips
+        // Categories: two-column grid of cards
         item { SectionHeader(stringResource(R.string.section_categories)) }
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
+        items(categories.chunked(2), key = { "catrow-${it.first().key}" }) { row ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(categories, key = { "cat-${it.key}" }) { (category, count) ->
+                row.forEach { (category, count) ->
                     val interaction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = { onCategory(category) },
                         interactionSource = interaction,
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.pressScale(interaction)
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressScale(interaction)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(
+                                horizontal = 14.dp, vertical = 14.dp
+                            ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                categoryIcon(category),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    categoryIcon(category),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
                                     text = categoryLabel(category),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = pluralStringResource(
@@ -1148,6 +1504,9 @@ private fun DiscoverScreen(
                             }
                         }
                     }
+                }
+                if (row.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1172,7 +1531,6 @@ private fun DiscoverScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1187,7 +1545,14 @@ private fun DiscoverScreen(
                         AppRow(
                             app = app,
                             subtitle = appDescription(app),
-                            trailing = categoryLabel(app.category),
+                            trailing = if (app.id in installedIds) {
+                                stringResource(R.string.badge_installed)
+                            } else {
+                                null
+                            },
+                            trailingColor = RaveBadgeGreen,
+                            isFavorite = app.id in settings.favorites,
+                            onToggleFavorite = { onToggleFavorite(app) },
                             onClick = { onOpen(app) }
                         )
                     }
@@ -1198,11 +1563,18 @@ private fun DiscoverScreen(
         // All apps (first 8, the rest under Search)
         item { SectionHeader(stringResource(R.string.section_all_apps), onArrow = onSearchClick) }
         items(apps.take(8), key = { "all-${it.id}" }) { app ->
-            Box(modifier = Modifier.animateItem()) {
+            Box {
                 AppRow(
                     app = app,
                     subtitle = appDescription(app),
-                    trailing = categoryLabel(app.category),
+                    trailing = if (app.id in installedIds) {
+                        stringResource(R.string.badge_installed)
+                    } else {
+                        null
+                    },
+                    trailingColor = RaveBadgeGreen,
+                    isFavorite = app.id in settings.favorites,
+                    onToggleFavorite = { onToggleFavorite(app) },
                     onClick = { onOpen(app) }
                 )
             }
@@ -1216,21 +1588,45 @@ private fun DiscoverScreen(
 private fun SearchScreen(
     apps: List<CatalogApp>,
     initialCategory: String,
+    favorites: Set<String>,
+    installedIds: Set<String>,
+    updateIds: Set<String>,
     onOpen: (CatalogApp) -> Unit,
+    onToggleFavorite: (CatalogApp) -> Unit,
     onAddRepo: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var category by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var sortByCategory by rememberSaveable { mutableStateOf(false) }
+    var installedOnly by rememberSaveable { mutableStateOf(false) }
+    var updatesOnly by rememberSaveable { mutableStateOf(false) }
     val categories = remember(apps) {
         listOf("Tümü") + apps.map { it.category }.distinct().sorted()
     }
-    val filtered = apps.filter { app ->
-        (category == "Tümü" || app.category == category) &&
-            (query.isBlank() ||
-                app.name.contains(query, ignoreCase = true) ||
-                app.description.contains(query, ignoreCase = true) ||
-                app.descriptionEn.contains(query, ignoreCase = true) ||
-                app.id.contains(query, ignoreCase = true))
+    val filtered by remember(
+        apps, query, category, sortByCategory, installedOnly, updatesOnly,
+        installedIds, updateIds
+    ) {
+        derivedStateOf {
+            val base = apps.filter { app ->
+                (category == "Tümü" || app.category == category) &&
+                    (!installedOnly || app.id in installedIds) &&
+                    (!updatesOnly || app.id in updateIds) &&
+                    (query.isBlank() ||
+                        app.name.contains(query, ignoreCase = true) ||
+                        app.description.contains(query, ignoreCase = true) ||
+                        app.descriptionEn.contains(query, ignoreCase = true) ||
+                        app.id.contains(query, ignoreCase = true))
+            }
+            if (sortByCategory) {
+                base.sortedWith(
+                    compareBy<CatalogApp> { it.category }
+                        .thenBy { it.name.lowercase() }
+                )
+            } else {
+                base.sortedBy { it.name.lowercase() }
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1266,6 +1662,40 @@ private fun SearchScreen(
                     label = { Text(categoryLabel(c)) }
                 )
             }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.sort_by),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FilterChip(
+                selected = !sortByCategory,
+                onClick = { sortByCategory = false },
+                label = { Text(stringResource(R.string.sort_name)) }
+            )
+            FilterChip(
+                selected = sortByCategory,
+                onClick = { sortByCategory = true },
+                label = { Text(stringResource(R.string.sort_category)) }
+            )
+            FilterChip(
+                selected = installedOnly,
+                onClick = { installedOnly = !installedOnly },
+                label = { Text(stringResource(R.string.filter_installed)) }
+            )
+            FilterChip(
+                selected = updatesOnly,
+                onClick = { updatesOnly = !updatesOnly },
+                label = { Text(stringResource(R.string.filter_updates)) }
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -1312,11 +1742,20 @@ private fun SearchScreen(
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(filtered, key = { it.id }) { app ->
-                    Box(modifier = Modifier.animateItem()) {
+                    Box {
                         AppRow(
                             app = app,
                             subtitle = appDescription(app),
-                            trailing = categoryLabel(app.category),
+                            trailing = when {
+                                app.id in updateIds ->
+                                    stringResource(R.string.update_available_label)
+                                app.id in installedIds ->
+                                    stringResource(R.string.badge_installed)
+                                else -> null
+                            },
+                            trailingColor = RaveBadgeGreen,
+                            isFavorite = app.id in favorites,
+                            onToggleFavorite = { onToggleFavorite(app) },
                             onClick = { onOpen(app) }
                         )
                     }
@@ -1329,14 +1768,21 @@ private fun SearchScreen(
 
 @Composable
 private fun MyAppsScreen(
+    apps: List<CatalogApp>,
+    favorites: Set<String>,
     installedApps: List<Pair<CatalogApp, String>>,
     updateResults: Map<String, ReleaseInfo>,
     checking: Boolean,
     checkError: String?,
     onCheck: () -> Unit,
     onOpen: (CatalogApp) -> Unit,
+    onToggleFavorite: (CatalogApp) -> Unit,
+    onDownloads: () -> Unit,
     onSettings: () -> Unit
 ) {
+    val favoriteApps = remember(apps, favorites) {
+        apps.filter { it.id in favorites }
+    }
     val context = LocalContext.current
     val tasks by DownloadManager.tasks.collectAsState()
     var updateStatus by remember { mutableStateOf<String?>(null) }
@@ -1365,6 +1811,12 @@ private fun MyAppsScreen(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = onDownloads) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = stringResource(R.string.downloads)
+                    )
+                }
                 IconButton(onClick = onSettings) {
                     Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
                 }
@@ -1474,7 +1926,7 @@ private fun MyAppsScreen(
         } else {
             items(updates, key = { "upd-${it.first.id}" }) { (app, version, r) ->
                 val task = tasks.firstOrNull { it.id == app.id }
-                Box(modifier = Modifier.animateItem()) {
+                Box {
                     AppRow(
                         app = app,
                         subtitle = "$version → ${r.tag} • ${formatSize(r.apkSizeBytes)}",
@@ -1498,6 +1950,19 @@ private fun MyAppsScreen(
             }
         }
 
+        if (favoriteApps.isNotEmpty()) {
+            item { SectionHeader(stringResource(R.string.favorites)) }
+            items(favoriteApps, key = { "fav-${it.id}" }) { app ->
+                AppRow(
+                    app = app,
+                    subtitle = appDescription(app),
+                    isFavorite = true,
+                    onToggleFavorite = { onToggleFavorite(app) },
+                    onClick = { onOpen(app) }
+                )
+            }
+        }
+
         if (installedApps.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.installed_apps)) }
             items(installedApps, key = { "inst-${it.first.id}" }) { (app, version) ->
@@ -1508,7 +1973,7 @@ private fun MyAppsScreen(
                     hasUpdate -> stringResource(R.string.update_available_label)
                     else -> stringResource(R.string.up_to_date_label)
                 }
-                Box(modifier = Modifier.animateItem()) {
+                Box {
                     AppRow(
                         app = app,
                         subtitle = stringResource(R.string.installed_version, version),
@@ -1557,9 +2022,16 @@ private fun InfoRow(icon: ImageVector, label: String, value: String) {
 }
 
 @Composable
-private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
+private fun DetailScreen(
+    app: CatalogApp,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     var release by remember(app.id) { mutableStateOf<ReleaseInfo?>(null) }
+    var repoInfo by remember(app.id) { mutableStateOf<RepoInfo?>(null) }
+    var screenshots by remember(app.id) { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember(app.id) { mutableStateOf(true) }
     var error by remember(app.id) { mutableStateOf<String?>(null) }
     var status by remember(app.id) { mutableStateOf<String?>(null) }
@@ -1581,6 +2053,14 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
             loading = false
         }
     }
+    // Repo facts + screenshots load alongside; failures just hide
+    // those sections.
+    LaunchedEffect(app.id) {
+        withContext(Dispatchers.IO) {
+            repoInfo = GitHubApi.fetchRepoInfo(app.owner, app.repo)
+            screenshots = GitHubApi.fetchScreenshots(app.owner, app.repo)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1588,14 +2068,80 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = onToggleFavorite) {
+                Icon(
+                    if (isFavorite) {
+                        Icons.Filled.Favorite
+                    } else {
+                        Icons.Filled.FavoriteBorder
+                    },
+                    contentDescription = stringResource(
+                        if (isFavorite) {
+                            R.string.favorite_remove
+                        } else {
+                            R.string.favorite_add
+                        }
+                    ),
+                    tint = if (isFavorite) {
+                        Color(0xFFFF8FAB)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            IconButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, app.repoUrl)
+                }
+                context.startActivity(
+                    Intent.createChooser(send, context.getString(R.string.share))
+                )
+            }) {
+                Icon(
+                    Icons.Filled.Share,
+                    contentDescription = stringResource(R.string.share)
+                )
+            }
+            IconButton(onClick = {
+                val clipboard = context.getSystemService(
+                    Context.CLIPBOARD_SERVICE
+                ) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText(app.name, app.repoUrl)
+                )
+                status = context.getString(R.string.link_copied)
+            }) {
+                Icon(
+                    Icons.Filled.Link,
+                    contentDescription = stringResource(R.string.copy_link)
+                )
+            }
+            IconButton(onClick = {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(app.repoUrl))
+                )
+            }) {
+                Icon(
+                    Icons.Filled.OpenInBrowser,
+                    contentDescription = stringResource(R.string.open_repo)
+                )
+            }
+        }
+        if (status != null && release == null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(status!!, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -1804,6 +2350,101 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                     }
                 }
 
+                if (screenshots.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        stringResource(R.string.screenshots),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(screenshots, key = { it }) { url ->
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(url)
+                                    .crossfade(false)
+                                    .build(),
+                                contentDescription = app.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(150.dp)
+                                    .aspectRatio(9f / 19f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline,
+                                        RoundedCornerShape(16.dp)
+                                    )
+                            )
+                        }
+                    }
+                }
+
+                if (repoInfo != null) {
+                    val info = repoInfo!!
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        stringResource(R.string.repo_info),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = BorderStroke(
+                            1.dp, MaterialTheme.colorScheme.outline
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 8.dp
+                            )
+                        ) {
+                            InfoRow(
+                                Icons.Filled.Star,
+                                stringResource(R.string.info_stars),
+                                info.stars.toString()
+                            )
+                            InfoRow(
+                                Icons.Filled.Code,
+                                stringResource(R.string.info_forks),
+                                info.forks.toString()
+                            )
+                            if (info.license.isNotBlank()) {
+                                InfoRow(
+                                    Icons.Filled.Shield,
+                                    stringResource(R.string.info_license),
+                                    info.license
+                                )
+                            }
+                            if (info.createdAt.isNotBlank()) {
+                                InfoRow(
+                                    Icons.Filled.Event,
+                                    stringResource(R.string.info_created),
+                                    info.createdAt
+                                )
+                            }
+                            if (info.pushedAt.isNotBlank()) {
+                                InfoRow(
+                                    Icons.Filled.Update,
+                                    stringResource(R.string.info_last_push),
+                                    info.pushedAt
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (r.notes.isNotBlank()) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(
@@ -1845,6 +2486,271 @@ private fun cleanMarkdown(raw: String): String {
     return lines.joinToString("\n")
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
+}
+
+@Composable
+private fun ScreenTopBar(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.back)
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+/** Curated collection: header + app list. */
+@Composable
+private fun CollectionScreen(
+    collection: Collection,
+    apps: List<CatalogApp>,
+    favorites: Set<String>,
+    installedIds: Set<String>,
+    onOpen: (CatalogApp) -> Unit,
+    onToggleFavorite: (CatalogApp) -> Unit,
+    onBack: () -> Unit
+) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Column(modifier = Modifier.padding(16.dp)) {
+                ScreenTopBar(stringResource(collection.titleRes), onBack)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(collection.descRes),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                MiniBadge(
+                    pluralStringResource(R.plurals.app_count, apps.size, apps.size),
+                    MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        items(apps, key = { it.id }) { app ->
+            AppRow(
+                app = app,
+                subtitle = appDescription(app),
+                trailing = if (app.id in installedIds) {
+                    stringResource(R.string.badge_installed)
+                } else {
+                    null
+                },
+                trailingColor = RaveBadgeGreen,
+                isFavorite = app.id in favorites,
+                onToggleFavorite = { onToggleFavorite(app) },
+                onClick = { onOpen(app) }
+            )
+        }
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+}
+
+/**
+ * Downloads: the live queue (cancel) and persisted history
+ * (install again / retry / clear).
+ */
+@Composable
+private fun DownloadsScreen(
+    onOpen: (CatalogApp) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { DownloadManager.init(context) }
+    val tasks by DownloadManager.tasks.collectAsState()
+    val history by DownloadManager.history.collectAsState()
+    val active = tasks.filter { it.isActive }
+    val finishedNow = tasks.filter { !it.isActive }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Column(modifier = Modifier.padding(16.dp)) {
+                ScreenTopBar(stringResource(R.string.downloads), onBack)
+            }
+            SectionHeader(stringResource(R.string.downloads_active))
+        }
+        if (active.isEmpty() && finishedNow.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.downloads_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        }
+        items(active + finishedNow, key = { "task-${it.id}" }) { task ->
+            Surface(
+                onClick = { onOpen(task.app) },
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AppIcon(app = task.app, size = 48.dp)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = task.app.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when (task.status) {
+                                    DownloadStatus.QUEUED ->
+                                        stringResource(R.string.status_queued)
+                                    DownloadStatus.DOWNLOADING ->
+                                        if (task.progress >= 0f) {
+                                            stringResource(
+                                                R.string.downloading_percent,
+                                                (task.progress * 100).toInt()
+                                            )
+                                        } else {
+                                            stringResource(R.string.status_downloading)
+                                        }
+                                    DownloadStatus.DONE ->
+                                        stringResource(R.string.status_downloaded)
+                                    DownloadStatus.FAILED -> task.error
+                                        ?: stringResource(R.string.unknown_error)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        when (task.status) {
+                            DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING ->
+                                IconButton(
+                                    onClick = {
+                                        DownloadManager.cancelOrDismiss(task.id)
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = stringResource(
+                                            R.string.cancel_download
+                                        )
+                                    )
+                                }
+                            DownloadStatus.DONE -> Button(
+                                shape = RoundedCornerShape(14.dp),
+                                onClick = {
+                                    if (!Installer.canInstall(context)) {
+                                        Installer.openInstallPermissionSettings(context)
+                                    } else if (task.filePath != null) {
+                                        Installer.launchInstall(
+                                            context, File(task.filePath)
+                                        )
+                                        DownloadManager.dismiss(task.id)
+                                    }
+                                }
+                            ) { Text(stringResource(R.string.action_install)) }
+                            DownloadStatus.FAILED -> Button(
+                                shape = RoundedCornerShape(14.dp),
+                                onClick = { DownloadManager.retry(context, task.id) }
+                            ) { Text(stringResource(R.string.action_retry)) }
+                        }
+                    }
+                    if (task.status == DownloadStatus.DOWNLOADING) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (task.progress >= 0f) {
+                            LinearProgressIndicator(
+                                progress = { task.progress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    SectionHeader(stringResource(R.string.downloads_history))
+                }
+                if (history.isNotEmpty()) {
+                    TextButton(
+                        onClick = { DownloadManager.clearHistory(context) },
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) { Text(stringResource(R.string.clear_history)) }
+                }
+            }
+        }
+        if (history.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.downloads_history_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        }
+        items(history, key = { "hist-${it.id}-${it.finishedAt}" }) { record ->
+            val file = record.filePath?.let { File(it) }
+            AppRow(
+                app = record.app,
+                subtitle = "${record.release.tag} • " +
+                    formatSize(record.release.apkSizeBytes),
+                trailing = if (record.status == DownloadStatus.DONE) {
+                    stringResource(R.string.status_downloaded)
+                } else {
+                    stringResource(R.string.action_retry)
+                },
+                trailingColor = if (record.status == DownloadStatus.DONE) {
+                    RaveBadgeGreen
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+                onClick = {
+                    when {
+                        record.status == DownloadStatus.DONE &&
+                            file != null && file.exists() -> {
+                            if (!Installer.canInstall(context)) {
+                                Installer.openInstallPermissionSettings(context)
+                            } else {
+                                Installer.launchInstall(context, file)
+                            }
+                        }
+                        record.release.downloadUrl.isNotBlank() ->
+                            DownloadManager.enqueue(
+                                context, record.app, record.release
+                            )
+                        else -> onOpen(record.app)
+                    }
+                }
+            )
+        }
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
 }
 
 @Composable
@@ -2367,9 +3273,19 @@ private fun OnboardingScreen(
                                 )
                             }
                             Switch(
-                                checked = draft.updateCheckEnabled,
+                                checked = draft.updateFrequency !=
+                                    UpdateFrequency.OFF,
                                 onCheckedChange = {
-                                    update(draft.copy(updateCheckEnabled = it))
+                                    update(
+                                        draft.copy(
+                                            updateCheckEnabled = it,
+                                            updateFrequency = if (it) {
+                                                UpdateFrequency.STARTUP
+                                            } else {
+                                                UpdateFrequency.OFF
+                                            }
+                                        )
+                                    )
                                 }
                             )
                         }
@@ -2418,146 +3334,486 @@ private fun OnboardingScreen(
     }
 }
 
+private enum class SettingsSection(
+    val titleRes: Int,
+    val subtitleRes: Int,
+    val icon: ImageVector
+) {
+    APPEARANCE(
+        R.string.settings_appearance, R.string.settings_appearance_sub,
+        Icons.Filled.Palette
+    ),
+    LANGUAGE(
+        R.string.language, R.string.settings_language_sub,
+        Icons.Filled.Language
+    ),
+    DOWNLOADS(
+        R.string.downloads, R.string.settings_downloads_sub,
+        Icons.Filled.Download
+    ),
+    UPDATES(
+        R.string.updates_and_notifications, R.string.settings_updates_sub,
+        Icons.Filled.Update
+    ),
+    CATALOG_DATA(
+        R.string.settings_catalog_data, R.string.settings_catalog_data_sub,
+        Icons.Filled.Storage
+    ),
+    ABOUT(
+        R.string.settings_about, R.string.settings_about_sub,
+        Icons.Filled.Info
+    )
+}
+
+/**
+ * Settings home: a list of sections; each opens its own sub-page
+ * (back returns to the list, then to the store).
+ */
 @Composable
 private fun SettingsScreen(
     settings: UserSettings,
     categories: List<String>,
+    customCount: Int,
     onSettingsChange: (UserSettings) -> Unit,
     onLanguageChange: (String) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onCatalogChanged: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+    var sectionName by rememberSaveable { mutableStateOf<String?>(null) }
+    val section = SettingsSection.entries.firstOrNull { it.name == sectionName }
+
+    BackHandler(enabled = section != null) { sectionName = null }
+
+    AnimatedContent(
+        targetState = section,
+        contentKey = { it?.name ?: "list" },
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(220)) { it / 6 } + fadeIn(tween(220)))
+                    .togetherWith(fadeOut(tween(120)))
+            } else {
+                fadeIn(tween(180)).togetherWith(
+                    slideOutHorizontally(tween(200)) { it / 6 } + fadeOut(tween(140))
+                )
             }
-            Spacer(modifier = Modifier.width(14.dp))
-            Text(
-                text = stringResource(R.string.settings),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = stringResource(R.string.language),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-        LanguagePicker(
-            selectedTag = LocaleHelper.resolveTag(context),
-            onChange = onLanguageChange
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(22.dp))
-        Text(
-            text = stringResource(R.string.theme),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-        ThemeModePicker(
-            darkTheme = settings.darkTheme,
-            onChange = { onSettingsChange(settings.copy(darkTheme = it)) }
-        )
-        Spacer(modifier = Modifier.height(22.dp))
-        Text(
-            text = stringResource(R.string.accent_color),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-        AccentPicker(
-            accent = settings.accent,
-            onChange = { onSettingsChange(settings.copy(accent = it)) }
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(22.dp))
-        Text(
-            text = stringResource(R.string.interest_categories),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.interests_settings_subtitle),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        CategoryPicker(
-            categories = categories,
-            selected = settings.interestCategories,
-            onChange = { onSettingsChange(settings.copy(interestCategories = it)) }
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(22.dp))
-        Text(
-            text = stringResource(R.string.updates_and_notifications),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        },
+        label = "settingsSection"
+    ) { current ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.startup_check),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = stringResource(R.string.startup_check_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = settings.updateCheckEnabled,
-                onCheckedChange = {
-                    onSettingsChange(settings.copy(updateCheckEnabled = it))
-                }
-            )
-        }
-        Spacer(modifier = Modifier.height(18.dp))
-        NotificationPermissionRow()
-        Spacer(modifier = Modifier.height(32.dp))
-        Text(
-            text = stringResource(
-                R.string.version_label,
-                remember {
-                    try {
-                        context.packageManager
-                            .getPackageInfo(context.packageName, 0).versionName ?: ""
-                    } catch (e: Exception) {
-                        ""
+            if (current == null) {
+                ScreenTopBar(stringResource(R.string.settings), onBack)
+                Spacer(modifier = Modifier.height(20.dp))
+                SettingsSection.entries.forEach { entry ->
+                    val interaction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = { sectionName = entry.name },
+                        interactionSource = interaction,
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp, MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .pressScale(interaction)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 16.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    entry.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(entry.titleRes),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(entry.subtitleRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                ScreenTopBar(stringResource(current.titleRes)) {
+                    sectionName = null
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+                when (current) {
+                    SettingsSection.APPEARANCE -> {
+                        Text(
+                            text = stringResource(R.string.theme),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        ThemeModePicker(
+                            darkTheme = settings.darkTheme,
+                            onChange = {
+                                onSettingsChange(settings.copy(darkTheme = it))
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Text(
+                            text = stringResource(R.string.accent_color),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        AccentPicker(
+                            accent = settings.accent,
+                            onChange = {
+                                onSettingsChange(settings.copy(accent = it))
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(28.dp))
+                        Text(
+                            text = stringResource(R.string.interest_categories),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.interests_settings_subtitle
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        CategoryPicker(
+                            categories = categories,
+                            selected = settings.interestCategories,
+                            onChange = {
+                                onSettingsChange(
+                                    settings.copy(interestCategories = it)
+                                )
+                            }
+                        )
+                    }
+                    SettingsSection.LANGUAGE -> {
+                        LanguagePicker(
+                            selectedTag = LocaleHelper.resolveTag(context),
+                            onChange = onLanguageChange
+                        )
+                    }
+                    SettingsSection.DOWNLOADS -> {
+                        Button(
+                            onClick = onOpenDownloads,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.open_downloads),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(20.dp))
+                        NotificationPermissionRow()
+                    }
+                    SettingsSection.UPDATES -> {
+                        Text(
+                            text = stringResource(R.string.update_frequency),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        listOf(
+                            UpdateFrequency.STARTUP to R.string.freq_startup,
+                            UpdateFrequency.DAILY to R.string.freq_daily,
+                            UpdateFrequency.OFF to R.string.freq_off
+                        ).forEach { (frequency, labelRes) ->
+                            val selected = settings.updateFrequency == frequency
+                            Surface(
+                                onClick = {
+                                    onSettingsChange(
+                                        settings.copy(
+                                            updateFrequency = frequency,
+                                            updateCheckEnabled =
+                                                frequency != UpdateFrequency.OFF
+                                        )
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        horizontal = 16.dp, vertical = 14.dp
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme
+                                                .onPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(20.dp))
+                        NotificationPermissionRow()
+                    }
+                    SettingsSection.CATALOG_DATA -> {
+                        CatalogDataSettings(
+                            settings = settings,
+                            customCount = customCount,
+                            onSettingsChange = onSettingsChange,
+                            onCatalogChanged = onCatalogChanged
+                        )
+                    }
+                    SettingsSection.ABOUT -> {
+                        Text(
+                            text = "RAVE STORE",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Black
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.about_text),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.version_label,
+                                remember {
+                                    try {
+                                        context.packageManager
+                                            .getPackageInfo(
+                                                context.packageName, 0
+                                            ).versionName ?: ""
+                                    } catch (e: Exception) {
+                                        ""
+                                    }
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+/** Export/import of added repos + favorites, and clearing them. */
+@Composable
+private fun CatalogDataSettings(
+    settings: UserSettings,
+    customCount: Int,
+    onSettingsChange: (UserSettings) -> Unit,
+    onCatalogChanged: () -> Unit
+) {
+    val context = LocalContext.current
+    var importText by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    Text(
+        text = stringResource(R.string.added_repos),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = pluralStringResource(R.plurals.app_count, customCount, customCount),
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    if (customCount > 0) {
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = { confirmClear = true },
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Text(stringResource(R.string.clear_added_repos))
+        }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(stringResource(R.string.clear_added_repos)) },
+            text = {
+                Text(
+                    pluralStringResource(
+                        R.plurals.app_count, customCount, customCount
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    CatalogStore.clearCustom(context)
+                    onCatalogChanged()
+                    confirmClear = false
+                    message = context.getString(R.string.clear_added_done)
+                    messageIsError = false
+                }) { Text(stringResource(R.string.clear_added_repos)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text(stringResource(R.string.close))
+                }
+            }
         )
-        Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    Spacer(modifier = Modifier.height(28.dp))
+    Text(
+        text = stringResource(R.string.export_data),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = stringResource(R.string.export_desc),
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    Button(
+        onClick = {
+            val clipboard = context.getSystemService(
+                Context.CLIPBOARD_SERVICE
+            ) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText(
+                    "rave-store-export",
+                    CatalogStore.exportJson(context, settings.favorites)
+                )
+            )
+            message = context.getString(R.string.export_copied)
+            messageIsError = false
+        },
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+    ) {
+        Text(
+            stringResource(R.string.export_data),
+            fontWeight = FontWeight.Bold
+        )
+    }
+
+    Spacer(modifier = Modifier.height(28.dp))
+    Text(
+        text = stringResource(R.string.import_data),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = stringResource(R.string.import_desc),
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    OutlinedTextField(
+        value = importText,
+        onValueChange = { importText = it },
+        placeholder = { Text(stringResource(R.string.import_hint)) },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(140.dp)
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    Button(
+        enabled = importText.isNotBlank(),
+        onClick = {
+            val imported = CatalogStore.importJson(context, importText)
+            if (imported == null) {
+                message = context.getString(R.string.import_failed)
+                messageIsError = true
+            } else {
+                onSettingsChange(
+                    settings.copy(favorites = settings.favorites + imported)
+                )
+                onCatalogChanged()
+                importText = ""
+                message = context.getString(R.string.import_done)
+                messageIsError = false
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+    ) {
+        Text(
+            stringResource(R.string.import_apply),
+            fontWeight = FontWeight.Bold
+        )
+    }
+    if (message != null) {
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = message!!,
+            color = if (messageIsError) {
+                MaterialTheme.colorScheme.error
+            } else {
+                RaveBadgeGreen
+            },
+            fontWeight = FontWeight.Bold
+        )
     }
 }

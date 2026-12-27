@@ -6,12 +6,13 @@ import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.Color
 import java.util.Locale
 
-/** Accent color options. The default is the light blue from the Rave theme. */
+/** Accent color options. The default is a neutral graphite grey. */
 enum class AccentOption(
     @StringRes val labelRes: Int,
     val color: Color,
     val onColor: Color
 ) {
+    GRI(R.string.accent_grey, Color(0xFFC9CED6), Color(0xFF1A1C20)),
     MAVI(R.string.accent_blue, Color(0xFF6EC6FF), Color(0xFF06283D)),
     MOR(R.string.accent_purple, Color(0xFFB388FF), Color(0xFF2A1450)),
     YESIL(R.string.accent_green, Color(0xFF7BE495), Color(0xFF0B3318)),
@@ -24,10 +25,18 @@ data class UserSettings(
     /** BCP-47 language tag chosen by the user; null = not chosen yet. */
     val language: String? = null,
     val darkTheme: Boolean = true,
-    val accent: AccentOption = AccentOption.MAVI,
+    val accent: AccentOption = AccentOption.GRI,
     val interestCategories: Set<String> = emptySet(),
-    val updateCheckEnabled: Boolean = true
+    val updateCheckEnabled: Boolean = true,
+    /** Favorite app ids ("owner/repo"). */
+    val favorites: Set<String> = emptySet(),
+    val updateFrequency: UpdateFrequency = UpdateFrequency.STARTUP,
+    /** Epoch millis of the last automatic update check; 0 = never. */
+    val lastUpdateCheckAt: Long = 0L
 )
+
+/** How often installed apps are checked for updates automatically. */
+enum class UpdateFrequency { STARTUP, DAILY, OFF }
 
 /**
  * User preferences (language, theme, accent, interest categories, update
@@ -42,13 +51,16 @@ object SettingsStore {
     private const val KEY_ACCENT = "accent"
     private const val KEY_INTERESTS = "interest_categories"
     private const val KEY_UPDATE_CHECK = "update_check_enabled"
+    private const val KEY_FAVORITES = "favorites"
+    private const val KEY_UPDATE_FREQUENCY = "update_frequency"
+    private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
 
     fun load(context: Context): UserSettings {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val accent = try {
-            AccentOption.valueOf(prefs.getString(KEY_ACCENT, null) ?: AccentOption.MAVI.name)
+            AccentOption.valueOf(prefs.getString(KEY_ACCENT, null) ?: AccentOption.GRI.name)
         } catch (e: IllegalArgumentException) {
-            AccentOption.MAVI
+            AccentOption.GRI
         }
         return UserSettings(
             onboardingDone = prefs.getBoolean(KEY_ONBOARDING, false),
@@ -56,7 +68,21 @@ object SettingsStore {
             darkTheme = prefs.getBoolean(KEY_DARK, true),
             accent = accent,
             interestCategories = prefs.getStringSet(KEY_INTERESTS, emptySet()) ?: emptySet(),
-            updateCheckEnabled = prefs.getBoolean(KEY_UPDATE_CHECK, true)
+            updateCheckEnabled = prefs.getBoolean(KEY_UPDATE_CHECK, true),
+            favorites = prefs.getStringSet(KEY_FAVORITES, emptySet()) ?: emptySet(),
+            updateFrequency = try {
+                UpdateFrequency.valueOf(
+                    prefs.getString(KEY_UPDATE_FREQUENCY, null)
+                        ?: if (prefs.getBoolean(KEY_UPDATE_CHECK, true)) {
+                            UpdateFrequency.STARTUP.name
+                        } else {
+                            UpdateFrequency.OFF.name
+                        }
+                )
+            } catch (e: IllegalArgumentException) {
+                UpdateFrequency.STARTUP
+            },
+            lastUpdateCheckAt = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
         )
     }
 
@@ -69,6 +95,9 @@ object SettingsStore {
             .putString(KEY_ACCENT, settings.accent.name)
             .putStringSet(KEY_INTERESTS, settings.interestCategories)
             .putBoolean(KEY_UPDATE_CHECK, settings.updateCheckEnabled)
+            .putStringSet(KEY_FAVORITES, settings.favorites)
+            .putString(KEY_UPDATE_FREQUENCY, settings.updateFrequency.name)
+            .putLong(KEY_LAST_UPDATE_CHECK, settings.lastUpdateCheckAt)
             .apply()
     }
 }

@@ -33,25 +33,65 @@ object CatalogStore {
         val current = loadCustom(context).filterNot { it.id.equals(app.id, ignoreCase = true) }
         val updated = current + app
         val array = JSONArray()
-        updated.forEach { a ->
-            array.put(
-                JSONObject()
-                    .put("name", a.name)
-                    .put("owner", a.owner)
-                    .put("repo", a.repo)
-                    .put("category", a.category)
-                    .put("description", a.description)
-                    .put("descriptionEn", a.descriptionEn)
-                    .put("packageName", a.packageName)
-                    .put("iconUrl", a.iconUrl)
-                    .put("featured", a.featured)
-                    .put("popular", a.popular)
-            )
-        }
+        updated.forEach { a -> array.put(appToJson(a)) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_CUSTOM, array.toString())
             .apply()
+    }
+
+    /** Removes every user-added repo. */
+    fun clearCustom(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().remove(KEY_CUSTOM).apply()
+    }
+
+    private fun appToJson(a: CatalogApp): JSONObject =
+        JSONObject()
+            .put("name", a.name)
+            .put("owner", a.owner)
+            .put("repo", a.repo)
+            .put("category", a.category)
+            .put("description", a.description)
+            .put("descriptionEn", a.descriptionEn)
+            .put("packageName", a.packageName)
+            .put("iconUrl", a.iconUrl)
+            .put("featured", a.featured)
+            .put("popular", a.popular)
+
+    /**
+     * Portable JSON of the user's added repos + favorites, for the
+     * export/import in Settings (clipboard based, no file picker).
+     */
+    fun exportJson(context: Context, favorites: Set<String>): String {
+        val custom = JSONArray()
+        loadCustom(context).forEach { custom.put(appToJson(it)) }
+        return JSONObject()
+            .put("app", "rave-store")
+            .put("version", 1)
+            .put("customApps", custom)
+            .put("favorites", JSONArray(favorites.toList()))
+            .toString(2)
+    }
+
+    /**
+     * Applies an export produced by [exportJson]. Returns the imported
+     * favorite ids, or null when the text is not a valid export.
+     */
+    fun importJson(context: Context, text: String): Set<String>? {
+        return try {
+            val root = JSONObject(text.trim())
+            val custom = root.optJSONArray("customApps") ?: JSONArray()
+            parseApps(custom).forEach { addCustom(context, it) }
+            val favorites = root.optJSONArray("favorites") ?: JSONArray()
+            val ids = mutableSetOf<String>()
+            for (i in 0 until favorites.length()) {
+                favorites.optString(i).takeIf { it.isNotBlank() }?.let { ids.add(it) }
+            }
+            ids
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Bundled catalog + user additions (a repo never appears twice). */
