@@ -17,6 +17,7 @@
         tools:ignore="QueryAllPackagesPermission" />
 
     <application
+        android:name=".RaveStoreApplication"
         android:allowBackup="true"
         android:icon="@android:drawable/sym_def_app_icon"
         android:label="@string/app_name"

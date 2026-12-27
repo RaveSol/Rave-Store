@@ -13,10 +13,26 @@ object CatalogStore {
     private const val PREFS = "rave_store"
     private const val KEY_CUSTOM = "custom_apps_json"
 
+    // Process-wide cache: the bundled JSON is read and parsed once,
+    // not on every activity recreate (language change) or tab switch.
+    @Volatile
+    private var bundledCache: List<CatalogApp>? = null
+
+    @Volatile
+    private var allCache: List<CatalogApp>? = null
+
+    /** The cached full catalog, or null if it was never loaded. */
+    fun cachedAll(): List<CatalogApp>? = allCache
+
+    private fun invalidateAll() {
+        allCache = null
+    }
+
     fun loadBundled(context: Context): List<CatalogApp> {
+        bundledCache?.let { return it }
         val text = context.assets.open("catalog.json").bufferedReader().use { it.readText() }
         val apps = JSONObject(text).getJSONArray("apps")
-        return parseApps(apps)
+        return parseApps(apps).also { bundledCache = it }
     }
 
     fun loadCustom(context: Context): List<CatalogApp> {
@@ -38,12 +54,14 @@ object CatalogStore {
             .edit()
             .putString(KEY_CUSTOM, array.toString())
             .apply()
+        invalidateAll()
     }
 
     /** Removes every user-added repo. */
     fun clearCustom(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().remove(KEY_CUSTOM).apply()
+        invalidateAll()
     }
 
     private fun appToJson(a: CatalogApp): JSONObject =
@@ -96,10 +114,11 @@ object CatalogStore {
 
     /** Bundled catalog + user additions (a repo never appears twice). */
     fun loadAll(context: Context): List<CatalogApp> {
+        allCache?.let { return it }
         val bundled = loadBundled(context)
         val bundledIds = bundled.map { it.id.lowercase() }.toSet()
         val custom = loadCustom(context).filterNot { it.id.lowercase() in bundledIds }
-        return bundled + custom
+        return (bundled + custom).also { allCache = it }
     }
 
     private fun parseApps(array: JSONArray): List<CatalogApp> {

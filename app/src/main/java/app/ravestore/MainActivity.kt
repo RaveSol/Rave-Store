@@ -138,6 +138,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -147,15 +148,23 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -352,7 +361,54 @@ private fun RaveStoreApp(
     var collectionName by rememberSaveable { mutableStateOf<String?>(null) }
     val collection = Collection.entries.firstOrNull { it.name == collectionName }
 
+    LaunchedEffect(Unit) { DownloadManager.init(context) }
+    var searchCategory by rememberSaveable { mutableStateOf("Tümü") }
+    var catalogVersion by remember { mutableStateOf(0) }
+
+    // Catalog: parsed once per process (CatalogStore caches it) and
+    // loaded off the main thread; the cached copy is used instantly
+    // on activity recreate.
+    var apps by remember {
+        mutableStateOf(CatalogStore.cachedAll() ?: emptyList())
+    }
+    LaunchedEffect(catalogVersion) {
+        apps = withContext(Dispatchers.IO) {
+            try {
+                CatalogStore.loadAll(context)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    // A GitHub search result that is not in the catalog yet; the
+    // detail page works for it exactly like a catalog app.
+    var detailOverride by remember { mutableStateOf<CatalogApp?>(null) }
+    val detailApp = apps.firstOrNull { it.id == detailAppId }
+        ?: detailOverride?.takeIf { it.id == detailAppId }
+    fun openDetail(app: CatalogApp?) {
+        detailOverride = if (app != null && apps.none { it.id == app.id }) {
+            app
+        } else {
+            null
+        }
+        detailAppId = app?.id
+    }
+
+    /** Adds the open search result to the tracked (added) repos. */
+    fun trackDetail() {
+        val app = detailApp ?: return
+        CatalogStore.addCustom(context, app.copy(category = "Eklediklerim"))
+        catalogVersion++
+    }
+
     fun toggleFavorite(app: CatalogApp) {
+        // Favoriting a search result also tracks it, so it shows up
+        // in the favorites list like any catalog app.
+        if (app.id !in settings.favorites && apps.none { it.id == app.id }) {
+            CatalogStore.addCustom(context, app.copy(category = "Eklediklerim"))
+            catalogVersion++
+        }
         val favorites = settings.favorites
         onSettingsChange(
             settings.copy(
@@ -364,62 +420,85 @@ private fun RaveStoreApp(
             )
         )
     }
-    LaunchedEffect(Unit) { DownloadManager.init(context) }
-    var searchCategory by rememberSaveable { mutableStateOf("Tümü") }
-    var catalogVersion by remember { mutableStateOf(0) }
-    val apps = remember(catalogVersion) {
-        try {
-            CatalogStore.loadAll(context)
-        } catch (e: Exception) {
-            emptyList()
+
+    // Installed versions: queried once per catalog change on IO.
+    // (This used to run 38 PackageManager IPC calls on the main
+    // thread on every tab switch, because `tab` was a remember key.)
+    var installedRefresh by remember { mutableStateOf(0) }
+    var installedApps by remember {
+        mutableStateOf<List<Pair<CatalogApp, String>>>(emptyList())
+    }
+    LaunchedEffect(apps, installedRefresh) {
+        if (apps.isEmpty()) return@LaunchedEffect
+        installedApps = withContext(Dispatchers.IO) {
+            apps.mapNotNull { app ->
+                Installer.installedVersion(context, app.packageName)
+                    ?.let { app to it }
+            }
         }
     }
-
-    val detailApp = apps.firstOrNull { it.id == detailAppId }
-    fun openDetail(app: CatalogApp?) {
-        detailAppId = app?.id
+    val installedIds = remember(installedApps) {
+        installedApps.map { it.first.id }.toSet()
     }
 
-    val installedApps = remember(apps, tab, detailApp == null) {
-        apps.mapNotNull { app ->
-            Installer.installedVersion(context, app.packageName)?.let { app to it }
-        }
+    fun closeDetail() {
+        openDetail(null)
+        // An install may have happened on the detail page.
+        installedRefresh++
     }
+
     val updateResults = remember { mutableStateMapOf<String, ReleaseInfo>() }
     var checkingUpdates by remember { mutableStateOf(false) }
     var checkError by remember { mutableStateOf<String?>(null) }
 
-    fun checkUpdates(targets: List<Pair<CatalogApp, String>>) {
+    fun checkUpdates(
+        targets: List<Pair<CatalogApp, String>>,
+        forceRefresh: Boolean = false
+    ) {
         if (checkingUpdates || targets.isEmpty()) return
         checkingUpdates = true
         checkError = null
         scope.launch {
-            var failures = 0
-            for ((app, _) in targets) {
-                try {
-                    val r = withContext(Dispatchers.IO) {
-                        GitHubApi.fetchLatestRelease(app.owner, app.repo)
+            // Parallel (max 4 at a time) on IO, results published in
+            // one batch at the end so the UI recomposes once, not
+            // once per app. Nothing here blocks tab switching.
+            val semaphore = Semaphore(4)
+            val fetched = targets.map { (app, _) ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        try {
+                            app.id to GitHubApi.fetchLatestRelease(
+                                app.owner, app.repo,
+                                forceRefresh = forceRefresh
+                            )
+                        } catch (e: Exception) {
+                            null
+                        }
                     }
-                    updateResults[app.id] = r
-                } catch (e: Exception) {
-                    failures++
                 }
-            }
+            }.awaitAll()
+            val results = fetched.filterNotNull().toMap()
+            val failures = fetched.size - results.size
+            updateResults.putAll(results)
             if (failures > 0) {
                 checkError = context.resources.getQuantityString(
                     R.plurals.check_failed_count, failures, failures
                 )
             }
             checkingUpdates = false
-            onSettingsChange(
-                settings.copy(lastUpdateCheckAt = System.currentTimeMillis())
+            // Persist only the timestamp; a full settings save here
+            // used to recompose the entire app.
+            SettingsStore.saveLastUpdateCheck(
+                context, System.currentTimeMillis()
             )
         }
     }
 
     // Automatic update check, per the frequency preference:
-    // every startup, once a day, or never (manual only).
-    LaunchedEffect(apps, settings.updateFrequency) {
+    // every startup, once a day, or never (manual only). Delayed a
+    // moment so the first frames and tab switches stay smooth.
+    var autoChecked by remember { mutableStateOf(false) }
+    LaunchedEffect(installedApps.isNotEmpty(), settings.updateFrequency) {
         val due = when (settings.updateFrequency) {
             UpdateFrequency.STARTUP -> true
             UpdateFrequency.DAILY ->
@@ -427,7 +506,9 @@ private fun RaveStoreApp(
                     24L * 60 * 60 * 1000
             UpdateFrequency.OFF -> false
         }
-        if (due && installedApps.isNotEmpty()) {
+        if (due && installedApps.isNotEmpty() && !autoChecked) {
+            autoChecked = true
+            delay(1200)
             checkUpdates(installedApps)
         }
     }
@@ -436,9 +517,15 @@ private fun RaveStoreApp(
         val r = updateResults[app.id]
         r != null && Installer.hasUpdate(version, r.tag)
     }
+    val updateIds = remember(installedApps, updateResults.size) {
+        installedApps.filter { (app, version) ->
+            val r = updateResults[app.id]
+            r != null && Installer.hasUpdate(version, r.tag)
+        }.map { it.first.id }.toSet()
+    }
 
     val route: Route = when {
-        detailApp != null -> Route.Detail(detailApp!!)
+        detailApp != null -> Route.Detail(detailApp)
         showAddRepo -> Route.AddRepo
         showDownloads -> Route.Downloads
         collection != null -> Route.CollectionRoute(collection)
@@ -454,11 +541,19 @@ private fun RaveStoreApp(
         collectionName = null
     }
 
+    // Tabs stay composed once visited (see the content below), so
+    // switching back is instant and scroll positions survive.
+    var visitedTabs by rememberSaveable { mutableStateOf(listOf(tabName)) }
+    fun goTab(t: Tab) {
+        if (t.name !in visitedTabs) visitedTabs = visitedTabs + t.name
+        tabName = t.name
+    }
+
     BackHandler(enabled = route !is Route.TabRoute) {
         // From a detail page opened inside a collection/downloads,
         // back returns there instead of jumping to a tab.
         if (detailApp != null && (collection != null || showDownloads)) {
-            openDetail(null)
+            closeDetail()
         } else {
             closeSubScreens()
         }
@@ -474,8 +569,8 @@ private fun RaveStoreApp(
                         NavigationBarItem(
                             selected = tab == t && route is Route.TabRoute,
                             onClick = {
-                                tabName = t.name
                                 closeSubScreens()
+                                goTab(t)
                             },
                             icon = {
                                 if (t == Tab.MY_APPS && updateCount > 0) {
@@ -505,47 +600,96 @@ private fun RaveStoreApp(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            AnimatedContent(
-                targetState = route,
-                contentKey = { r ->
-                    when (r) {
-                        is Route.TabRoute -> "tab-${r.tab}"
-                        is Route.Detail -> "detail-${r.app.id}"
-                        Route.AddRepo -> "add"
-                        Route.Settings -> "settings"
-                        Route.Downloads -> "downloads"
-                        is Route.CollectionRoute -> "collection-${r.collection}"
+            // Keep-alive tabs: each tab is composed the first time it
+            // is opened and then kept in the composition (hidden
+            // ones are transparent, below the selected one, and out
+            // of the semantics tree). Switching tabs therefore never
+            // recomposes a screen from scratch.
+            Tab.entries.filter { it.name in visitedTabs }.forEach { t ->
+                val selected = tab == t
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (selected) 1f else 0f)
+                        .alpha(if (selected) 1f else 0f)
+                        .background(MaterialTheme.colorScheme.background)
+                        .then(
+                            if (selected) {
+                                Modifier
+                            } else {
+                                Modifier.clearAndSetSemantics { }
+                            }
+                        )
+                ) {
+                    when (t) {
+                        Tab.DISCOVER -> DiscoverScreen(
+                            apps = apps,
+                            settings = settings,
+                            updateCount = updateCount,
+                            installedIds = installedIds,
+                            onOpen = { openDetail(it) },
+                            onToggleFavorite = { toggleFavorite(it) },
+                            onSearchClick = { goTab(Tab.SEARCH) },
+                            onAddRepo = { showAddRepo = true },
+                            onSettings = { showSettings = true },
+                            onCategory = { category ->
+                                searchCategory = category
+                                goTab(Tab.SEARCH)
+                            },
+                            onCollection = { collectionName = it.name },
+                            onMyApps = { goTab(Tab.MY_APPS) }
+                        )
+                        Tab.SEARCH -> SearchScreen(
+                            apps = apps,
+                            initialCategory = searchCategory,
+                            favorites = settings.favorites,
+                            installedIds = installedIds,
+                            updateIds = updateIds,
+                            onOpen = { openDetail(it) },
+                            onToggleFavorite = { toggleFavorite(it) },
+                            onAddRepo = { showAddRepo = true }
+                        )
+                        Tab.MY_APPS -> MyAppsScreen(
+                            apps = apps,
+                            favorites = settings.favorites,
+                            installedApps = installedApps,
+                            updateResults = updateResults,
+                            checking = checkingUpdates,
+                            checkError = checkError,
+                            onCheck = {
+                                checkUpdates(installedApps, forceRefresh = true)
+                            },
+                            onOpen = { openDetail(it) },
+                            onToggleFavorite = { toggleFavorite(it) },
+                            onDownloads = { showDownloads = true },
+                            onSettings = { showSettings = true }
+                        )
                     }
-                },
-                transitionSpec = {
-                    val initial = initialState
-                    val target = targetState
-                    when {
-                        // Tab switch: near-instant short fade, content
-                        // is already composed and cached.
-                        initial is Route.TabRoute && target is Route.TabRoute ->
-                            fadeIn(tween(120)).togetherWith(fadeOut(tween(80)))
-                        // Sub-screen opens: quick slide + fade
-                        target !is Route.TabRoute && initial is Route.TabRoute ->
-                            (slideInVertically(tween(220)) { it / 10 } + fadeIn(tween(220)))
-                                .togetherWith(fadeOut(tween(120)))
-                        target is Route.TabRoute && initial !is Route.TabRoute ->
-                            fadeIn(tween(160))
-                                .togetherWith(
-                                    slideOutVertically(tween(200)) { it / 10 } +
-                                        fadeOut(tween(140))
-                                )
-                        else -> fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
-                    }
-                },
-                label = "route"
-            ) { current ->
-                when (current) {
+                }
+            }
+
+            // Sub-screens slide over the (still composed) tabs.
+            var lastSubRoute by remember { mutableStateOf<Route?>(null) }
+            if (route !is Route.TabRoute) lastSubRoute = route
+            AnimatedVisibility(
+                visible = route !is Route.TabRoute,
+                enter = slideInVertically(tween(200)) { it / 12 } +
+                    fadeIn(tween(200)),
+                exit = slideOutVertically(tween(180)) { it / 12 } +
+                    fadeOut(tween(150)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2f)
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                when (val current = lastSubRoute) {
                     is Route.Detail -> DetailScreen(
                         app = current.app,
                         isFavorite = current.app.id in settings.favorites,
+                        isTracked = apps.any { it.id == current.app.id },
                         onToggleFavorite = { toggleFavorite(current.app) },
-                        onBack = { openDetail(null) }
+                        onTrack = { trackDetail() },
+                        onBack = { closeDetail() }
                     )
                     Route.Downloads -> DownloadsScreen(
                         onOpen = { openDetail(it) },
@@ -553,9 +697,11 @@ private fun RaveStoreApp(
                     )
                     is Route.CollectionRoute -> CollectionScreen(
                         collection = current.collection,
-                        apps = apps.filter { it.category in current.collection.categories },
+                        apps = apps.filter {
+                            it.category in current.collection.categories
+                        },
                         favorites = settings.favorites,
-                        installedIds = installedApps.map { it.first.id }.toSet(),
+                        installedIds = installedIds,
                         onOpen = { openDetail(it) },
                         onToggleFavorite = { toggleFavorite(it) },
                         onBack = { collectionName = null }
@@ -566,7 +712,7 @@ private fun RaveStoreApp(
                             catalogVersion++
                             showAddRepo = false
                             searchCategory = "Eklediklerim"
-                            tabName = Tab.SEARCH.name
+                            goTab(Tab.SEARCH)
                         }
                     )
                     Route.Settings -> SettingsScreen(
@@ -582,51 +728,7 @@ private fun RaveStoreApp(
                         onCatalogChanged = { catalogVersion++ },
                         onBack = { showSettings = false }
                     )
-                    is Route.TabRoute -> when (current.tab) {
-                        Tab.DISCOVER -> DiscoverScreen(
-                            apps = apps,
-                            settings = settings,
-                            updateCount = updateCount,
-                            installedIds = installedApps.map { it.first.id }.toSet(),
-                            onOpen = { openDetail(it) },
-                            onToggleFavorite = { toggleFavorite(it) },
-                            onSearchClick = { tabName = Tab.SEARCH.name },
-                            onAddRepo = { showAddRepo = true },
-                            onSettings = { showSettings = true },
-                            onCategory = { category ->
-                                searchCategory = category
-                                tabName = Tab.SEARCH.name
-                            },
-                            onCollection = { collectionName = it.name },
-                            onMyApps = { tabName = Tab.MY_APPS.name }
-                        )
-                        Tab.SEARCH -> SearchScreen(
-                            apps = apps,
-                            initialCategory = searchCategory,
-                            favorites = settings.favorites,
-                            installedIds = installedApps.map { it.first.id }.toSet(),
-                            updateIds = installedApps.filter { (app, version) ->
-                                val r = updateResults[app.id]
-                                r != null && Installer.hasUpdate(version, r.tag)
-                            }.map { it.first.id }.toSet(),
-                            onOpen = { openDetail(it) },
-                            onToggleFavorite = { toggleFavorite(it) },
-                            onAddRepo = { showAddRepo = true }
-                        )
-                        Tab.MY_APPS -> MyAppsScreen(
-                            apps = apps,
-                            favorites = settings.favorites,
-                            installedApps = installedApps,
-                            updateResults = updateResults,
-                            checking = checkingUpdates,
-                            checkError = checkError,
-                            onCheck = { checkUpdates(installedApps) },
-                            onOpen = { openDetail(it) },
-                            onToggleFavorite = { toggleFavorite(it) },
-                            onDownloads = { showDownloads = true },
-                            onSettings = { showSettings = true }
-                        )
-                    }
+                    else -> Box(modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -816,8 +918,9 @@ private fun AppIcon(app: CatalogApp, size: Dp) {
     val context = LocalContext.current
     val density = LocalDensity.current
     var stage by remember(app.id, app.iconUrl) { mutableStateOf(0) }
+    var loaded by remember(app.id, app.iconUrl) { mutableStateOf(false) }
     val shape = RoundedCornerShape(size * 0.24f)
-    val avatarUrl = "https://github.com/${app.owner}.png?size=256"
+    val avatarUrl = "https://github.com/${app.owner}.png?size=128"
     val url = when (stage) {
         0 -> app.iconUrl.takeIf { it.isNotBlank() } ?: avatarUrl
         1 -> avatarUrl.takeIf { it != app.iconUrl }
@@ -831,25 +934,31 @@ private fun AppIcon(app: CatalogApp, size: Dp) {
             .border(1.dp, MaterialTheme.colorScheme.outline, shape),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colorFor(app.id).copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = app.name.take(1).uppercase(),
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                style = if (size >= 72.dp) {
-                    MaterialTheme.typography.headlineMedium
-                } else {
-                    MaterialTheme.typography.titleMedium
-                }
-            )
+        // Letter placeholder only until the real icon arrives.
+        if (!loaded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colorFor(app.id).copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = app.name.take(1).uppercase(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    style = if (size >= 72.dp) {
+                        MaterialTheme.typography.headlineMedium
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    }
+                )
+            }
         }
         if (url != null) {
-            val px = with(density) { size.roundToPx() }.coerceAtLeast(48)
+            // Decode small: list icons never need more than 128px,
+            // the big detail icon gets 256px.
+            val px = with(density) { size.roundToPx() }
+                .coerceIn(48, if (size >= 72.dp) 256 else 128)
             val request = remember(url, px) {
                 ImageRequest.Builder(context)
                     .data(url)
@@ -866,6 +975,7 @@ private fun AppIcon(app: CatalogApp, size: Dp) {
                     .fillMaxSize()
                     .clip(shape),
                 contentScale = ContentScale.Crop,
+                onSuccess = { loaded = true },
                 onError = { stage++ }
             )
         }
@@ -1629,6 +1739,83 @@ private fun SearchScreen(
         }
     }
 
+    // Real GitHub search (debounced), shown under the catalog
+    // results. The catalog alone is only a few dozen apps; this is
+    // how everything else on GitHub is found.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var githubResults by remember {
+        mutableStateOf<List<GitHubRepoResult>>(emptyList())
+    }
+    var githubPage by remember { mutableStateOf<GitHubSearchPage?>(null) }
+    var githubQuery by remember { mutableStateOf("") }
+    var githubLoading by remember { mutableStateOf(false) }
+    var githubLoadingMore by remember { mutableStateOf(false) }
+    var githubError by remember { mutableStateOf<String?>(null) }
+
+    fun withoutCatalogDuplicates(
+        results: List<GitHubRepoResult>
+    ): List<GitHubRepoResult> = results.filterNot { result ->
+        apps.any { it.id.equals(result.id, ignoreCase = true) }
+    }
+
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) {
+            githubResults = emptyList()
+            githubPage = null
+            githubError = null
+            githubLoading = false
+            githubQuery = ""
+            return@LaunchedEffect
+        }
+        delay(400)
+        githubLoading = true
+        githubError = null
+        githubQuery = q
+        try {
+            val page = withContext(Dispatchers.IO) {
+                GitHubApi.searchRepos(q)
+            }
+            githubPage = page
+            githubResults = withoutCatalogDuplicates(page.results)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            githubError = e.localizedMessage(context)
+            githubResults = emptyList()
+            githubPage = null
+        }
+        githubLoading = false
+    }
+
+    fun loadMoreGithub() {
+        val current = githubPage ?: return
+        if (githubLoadingMore || !current.hasMore) return
+        githubLoadingMore = true
+        scope.launch {
+            try {
+                val next = withContext(Dispatchers.IO) {
+                    GitHubApi.searchRepos(
+                        githubQuery,
+                        page = current.page + 1,
+                        effectiveQuery = current.effectiveQuery
+                    )
+                }
+                githubPage = next
+                val known = githubResults.map { it.id.lowercase() }.toSet()
+                githubResults = githubResults +
+                    withoutCatalogDuplicates(next.results)
+                        .filterNot { it.id.lowercase() in known }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                githubError = e.localizedMessage(context)
+            }
+            githubLoadingMore = false
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             text = stringResource(R.string.tab_search),
@@ -1735,32 +1922,181 @@ private fun SearchScreen(
             }
         }
 
-        if (filtered.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.no_results))
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            if (query.isNotBlank()) {
+                item {
+                    SectionHeader(stringResource(R.string.section_catalog_results))
+                }
             }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            if (filtered.isEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.no_results),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+            } else {
                 items(filtered, key = { it.id }) { app ->
-                    Box {
-                        AppRow(
-                            app = app,
-                            subtitle = appDescription(app),
-                            trailing = when {
-                                app.id in updateIds ->
-                                    stringResource(R.string.update_available_label)
-                                app.id in installedIds ->
-                                    stringResource(R.string.badge_installed)
-                                else -> null
-                            },
-                            trailingColor = RaveBadgeGreen,
-                            isFavorite = app.id in favorites,
-                            onToggleFavorite = { onToggleFavorite(app) },
-                            onClick = { onOpen(app) }
+                    AppRow(
+                        app = app,
+                        subtitle = appDescription(app),
+                        trailing = when {
+                            app.id in updateIds ->
+                                stringResource(R.string.update_available_label)
+                            app.id in installedIds ->
+                                stringResource(R.string.badge_installed)
+                            else -> null
+                        },
+                        trailingColor = RaveBadgeGreen,
+                        isFavorite = app.id in favorites,
+                        onToggleFavorite = { onToggleFavorite(app) },
+                        onClick = { onOpen(app) }
+                    )
+                }
+            }
+
+            if (query.trim().length >= 2) {
+                item {
+                    SectionHeader(stringResource(R.string.section_github_results))
+                }
+                when {
+                    githubLoading -> item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 12.dp
+                            )
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(stringResource(R.string.github_searching))
+                        }
+                    }
+                    githubError != null -> item {
+                        Text(
+                            text = githubError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 12.dp
+                            )
+                        )
+                    }
+                    githubResults.isEmpty() -> item {
+                        Text(
+                            text = stringResource(
+                                R.string.github_no_results, query.trim()
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 12.dp
+                            )
+                        )
+                    }
+                    else -> {
+                        items(githubResults, key = { "gh-${it.id}" }) { result ->
+                            GitHubRepoRow(
+                                result = result,
+                                onClick = { onOpen(result.toCatalogApp()) }
+                            )
+                        }
+                        if (githubPage?.hasMore == true) {
+                            item {
+                                OutlinedButton(
+                                    onClick = { loadMoreGithub() },
+                                    enabled = !githubLoadingMore,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Text(stringResource(R.string.load_more))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+private fun formatStars(stars: Int): String = when {
+    stars >= 100_000 -> "${stars / 1000}k"
+    stars >= 1_000 -> String.format(Locale.US, "%.1fk", stars / 1000f)
+    else -> stars.toString()
+}
+
+/** One GitHub search result: avatar, owner/repo, description, stars. */
+@Composable
+private fun GitHubRepoRow(result: GitHubRepoResult, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .pressScale(interaction)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = remember(result.avatarUrl) {
+                    ImageRequest.Builder(context)
+                        .data(result.avatarUrl)
+                        .size(128)
+                        .crossfade(false)
+                        .build()
+                },
+                contentDescription = result.owner,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = result.id,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (result.description.isNotBlank()) {
+                    Text(
+                        text = result.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MiniBadge(
+                        "★ ${formatStars(result.stars)}",
+                        MaterialTheme.colorScheme.primary
+                    )
+                    if (result.language.isNotBlank()) {
+                        MiniBadge(
+                            result.language,
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                item { Spacer(modifier = Modifier.height(16.dp)) }
             }
         }
     }
@@ -2025,7 +2361,9 @@ private fun InfoRow(icon: ImageVector, label: String, value: String) {
 private fun DetailScreen(
     app: CatalogApp,
     isFavorite: Boolean,
+    isTracked: Boolean = true,
     onToggleFavorite: () -> Unit,
+    onTrack: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2048,7 +2386,18 @@ private fun DetailScreen(
                 GitHubApi.fetchLatestRelease(app.owner, app.repo)
             }
         } catch (e: Exception) {
-            error = e.localizedMessage(context)
+            // No release / no APK: say so plainly instead of a raw error.
+            error = if (e is LocalizedException &&
+                e.messageRes in setOf(
+                    R.string.error_no_release,
+                    R.string.error_no_files,
+                    R.string.error_no_apk
+                )
+            ) {
+                context.getString(R.string.no_installable_apk)
+            } else {
+                e.localizedMessage(context)
+            }
         } finally {
             loading = false
         }
@@ -2056,10 +2405,15 @@ private fun DetailScreen(
     // Repo facts + screenshots load alongside; failures just hide
     // those sections.
     LaunchedEffect(app.id) {
-        withContext(Dispatchers.IO) {
-            repoInfo = GitHubApi.fetchRepoInfo(app.owner, app.repo)
-            screenshots = GitHubApi.fetchScreenshots(app.owner, app.repo)
+        // Repo facts and screenshots in parallel, not one after another.
+        val infoDeferred = async(Dispatchers.IO) {
+            GitHubApi.fetchRepoInfo(app.owner, app.repo)
         }
+        val shotsDeferred = async(Dispatchers.IO) {
+            GitHubApi.fetchScreenshots(app.owner, app.repo)
+        }
+        repoInfo = infoDeferred.await()
+        screenshots = shotsDeferred.await()
     }
 
     Column(
@@ -2175,6 +2529,21 @@ private fun DetailScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(appDescription(app), style = MaterialTheme.typography.bodyLarge)
+        if (!isTracked) {
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onTrack,
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.track_repo))
+            }
+        }
         if (installed != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2365,6 +2734,7 @@ private fun DetailScreen(
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(url)
+                                    .size(450, 950)
                                     .crossfade(false)
                                     .build(),
                                 contentDescription = app.name,

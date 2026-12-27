@@ -86,6 +86,18 @@ object SettingsStore {
         )
     }
 
+    /**
+     * Records the last automatic update check only. Used instead of a
+     * full settings save so finishing a check does not recompose the
+     * whole UI.
+     */
+    fun saveLastUpdateCheck(context: Context, atMillis: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_UPDATE_CHECK, atMillis)
+            .apply()
+    }
+
     fun save(context: Context, settings: UserSettings) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()

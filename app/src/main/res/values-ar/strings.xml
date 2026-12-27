@@ -5,7 +5,7 @@
     <string name="tab_search">بحث</string>
     <string name="tab_my_apps">تطبيقاتي</string>
     <string name="tagline">تطبيقات GitHub في متجر واحد</string>
-    <string name="search_hint">ابحث عن تطبيق</string>
+    <string name="search_hint">ابحث في الكتالوج وGitHub</string>
     <string name="add_repo_title">إضافة رابط مستودع GitHub</string>
     <string name="add_repo_card_subtitle">أضف برابطه تطبيقًا غير موجود في الكتالوج</string>
     <string name="settings">الإعدادات</string>
@@ -235,4 +235,12 @@
     <string name="about_text">Rave Store متجر صغير لتطبيقات أندرويد المنشورة على GitHub. تصفح الكتالوج وثبّت التطبيقات وحافظ على تحديثها من مكان واحد.</string>
     <string name="open_downloads">فتح التنزيلات</string>
     <string name="added_repos">المستودعات المضافة</string>
+    <string name="section_catalog_results">نتائج الكتالوج</string>
+    <string name="section_github_results">نتائج GitHub</string>
+    <string name="github_searching">جارٍ البحث في GitHub…</string>
+    <string name="github_no_results">لا توجد نتائج GitHub عن "%1$s".</string>
+    <string name="load_more">تحميل المزيد</string>
+    <string name="error_search_rate_limit">تم الوصول إلى حد بحث GitHub. انتظر دقيقة وحاول مرة أخرى.</string>
+    <string name="track_repo">متابعة هذا المستودع</string>
+    <string name="no_installable_apk">لم يتم العثور على APK قابل للتثبيت في أحدث إصدار لهذا المستودع.</string>
 </resources>

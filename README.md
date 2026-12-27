@@ -6,7 +6,7 @@ keeping them up to date by hand gets old fast. Rave Store keeps a
 catalog of such apps in one place: you can browse them, install them,
 and see when a new version comes out.
 
-It is still early (v0.5), so expect rough edges.
+It is still early (v0.6), so expect rough edges.
 
 ## What it does
 
@@ -25,8 +25,12 @@ It is still early (v0.5), so expect rough edges.
   (every startup, once a day, or manual only) is up to you.
 - Favorites, curated collections, and a downloads screen with the
   live queue and your download history.
-- Search with category filters, sorting, and installed/updates-only
-  filters.
+- Search covers the catalog and GitHub itself: type a name and, under
+  the catalog results, matching Android repositories from the GitHub
+  search API appear with their star counts. Any of them can be opened,
+  installed, favorited and tracked like a catalog app. Category
+  filters, sorting, and installed/updates-only filters apply to the
+  catalog results.
 - Export and import your added repos and favorites as JSON, so moving
   to a new phone does not mean starting over.
 - Add any GitHub repo by link if it publishes an APK in its releases
@@ -38,7 +42,10 @@ It is still early (v0.5), so expect rough edges.
 
 ## Installing
 
-There are no store releases yet. For now, grab the debug APK from CI:
+There are no store releases yet. For now, grab the APK from CI. The
+artifact is named `rave-store-debug` for historical reasons, but it is
+an optimized (minified, non-debuggable) build signed with the debug
+key, so it runs at release speed and installs over previous builds:
 
 1. Open the [Actions tab](https://github.com/RaveLauncher/Rave-Store/actions)
    and pick the latest successful run.
@@ -59,8 +66,11 @@ with `gradle wrapper --gradle-version 8.9` or just run:
 gradle :app:assembleDebug
 ```
 
-CI builds a debug APK on every push to `main` and uploads it as the
-`rave-store-debug` artifact.
+CI builds the APK on every push to `main` and uploads it as the
+`rave-store-debug` artifact. The debug build type is configured as an
+optimized build (R8 minify and resource shrinking, not debuggable)
+because a debuggable Compose build is noticeably slower; it keeps the
+debug signing key so updates install over older builds.
 
 ## How it works
 
@@ -76,7 +86,8 @@ and no account; everything happens on the phone.
   release and pick the most suitable APK (arm64-v8a first, then
   universal; debug builds are skipped). Unauthenticated API calls are
   limited to 60 per hour per IP, which is why the catalog is bundled
-  instead of fetched.
+  instead of fetched. GitHub search has its own limit of 10 searches
+  per minute; the app says so when you hit it.
 - Downloads go to the app cache and are handed to the system installer.
   Nothing is installed silently.
 
@@ -101,6 +112,9 @@ and no account; everything happens on the phone.
   the installed version name. If a project tags releases differently
   from its version name, you may see a false "update available".
 - Only the latest release is considered; pre-releases are ignored.
+- Search results from GitHub have no known package name, so the app
+  cannot tell whether they are already installed or have updates
+  until they are added to the catalog.
 - Split APKs and app bundles are not supported yet.
 - App icons are loaded from each repo. If an icon cannot be loaded,
   the repo owner's avatar is shown, and failing that a colored letter.

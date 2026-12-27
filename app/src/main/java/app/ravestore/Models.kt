@@ -69,3 +69,42 @@ fun Throwable.localizedMessage(context: Context): String =
     } else {
         LocaleHelper.wrap(context).getString(R.string.unknown_error)
     }
+
+/** One repository from the GitHub search API. */
+data class GitHubRepoResult(
+    val owner: String,
+    val repo: String,
+    val description: String,
+    val stars: Int,
+    val language: String,
+    val avatarUrl: String
+) {
+    val id: String get() = "$owner/$repo"
+
+    /**
+     * The same repo as a catalog app, so the existing detail page
+     * (install, favorite, track) works for search results too.
+     * Package name is unknown, so installed checks are skipped.
+     */
+    fun toCatalogApp(): CatalogApp = CatalogApp(
+        name = repo,
+        owner = owner,
+        repo = repo,
+        category = "Diğer",
+        description = description,
+        descriptionEn = description,
+        packageName = "",
+        iconUrl = avatarUrl
+    )
+}
+
+/** A page of GitHub search results. */
+data class GitHubSearchPage(
+    val results: List<GitHubRepoResult>,
+    val totalCount: Int,
+    /** The query that actually produced these results (for paging). */
+    val effectiveQuery: String,
+    val page: Int
+) {
+    val hasMore: Boolean get() = page * 30 < totalCount.coerceAtMost(1000)
+}

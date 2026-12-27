@@ -5,7 +5,7 @@
     <string name="tab_search">Cari</string>
     <string name="tab_my_apps">Aplikasi Saya</string>
     <string name="tagline">Aplikasi GitHub, satu toko</string>
-    <string name="search_hint">Cari aplikasi</string>
+    <string name="search_hint">Cari di katalog dan GitHub</string>
     <string name="add_repo_title">Tambah tautan repo GitHub</string>
     <string name="add_repo_card_subtitle">Tambahkan aplikasi yang tidak ada di katalog lewat tautannya</string>
     <string name="settings">Pengaturan</string>
@@ -210,4 +210,12 @@
     <string name="about_text">Rave Store adalah toko kecil untuk aplikasi Android yang diterbitkan di GitHub. Jelajahi katalog, pasang aplikasi, dan perbarui semuanya dari satu tempat.</string>
     <string name="open_downloads">Buka unduhan</string>
     <string name="added_repos">Repo tambahan</string>
+    <string name="section_catalog_results">Hasil katalog</string>
+    <string name="section_github_results">Hasil GitHub</string>
+    <string name="github_searching">Mencari di GitHub…</string>
+    <string name="github_no_results">Tidak ada hasil GitHub untuk "%1$s".</string>
+    <string name="load_more">Muat lebih banyak</string>
+    <string name="error_search_rate_limit">Batas pencarian GitHub tercapai. Tunggu semenit lalu coba lagi.</string>
+    <string name="track_repo">Ikuti repo ini</string>
+    <string name="no_installable_apk">Tidak ditemukan APK yang dapat diinstal di rilis terbaru repo ini.</string>
 </resources>

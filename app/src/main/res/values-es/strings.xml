@@ -5,7 +5,7 @@
     <string name="tab_search">Buscar</string>
     <string name="tab_my_apps">Mis apps</string>
     <string name="tagline">Apps de GitHub, una sola tienda</string>
-    <string name="search_hint">Buscar apps</string>
+    <string name="search_hint">Buscar en el catálogo y en GitHub</string>
     <string name="add_repo_title">Añadir un enlace de repo de GitHub</string>
     <string name="add_repo_card_subtitle">Añade con su enlace una app que no esté en el catálogo</string>
     <string name="settings">Ajustes</string>
@@ -215,4 +215,12 @@
     <string name="about_text">Rave Store es una pequeña tienda de apps de Android publicadas en GitHub. Explora el catálogo, instala apps y mantenlas actualizadas desde un solo lugar.</string>
     <string name="open_downloads">Abrir descargas</string>
     <string name="added_repos">Repositorios añadidos</string>
+    <string name="section_catalog_results">Resultados del catálogo</string>
+    <string name="section_github_results">Resultados de GitHub</string>
+    <string name="github_searching">Buscando en GitHub…</string>
+    <string name="github_no_results">Sin resultados de GitHub para "%1$s".</string>
+    <string name="load_more">Cargar más</string>
+    <string name="error_search_rate_limit">Límite de búsqueda de GitHub alcanzado. Espera un minuto e inténtalo de nuevo.</string>
+    <string name="track_repo">Seguir este repositorio</string>
+    <string name="no_installable_apk">No se encontró un APK instalable en la última versión de este repositorio.</string>
 </resources>

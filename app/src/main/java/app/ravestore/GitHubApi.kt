@@ -3,6 +3,7 @@ package app.ravestore
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * GitHub REST API client. No networking library: HttpURLConnection +
@@ -12,14 +13,30 @@ import java.net.URL
  */
 object GitHubApi {
 
-    /** Fetches the latest release and picks the best APK asset. Network: call on IO. */
-    fun fetchLatestRelease(owner: String, repo: String): ReleaseInfo {
+    // Latest-release cache: reopening a detail page (or the update
+    // check having just run) does not hit the network again.
+    private val releaseCache = mutableMapOf<String, ReleaseInfo>()
+
+    /**
+     * Fetches the latest release and picks the best APK asset.
+     * Network: call on IO. Cached per repo unless [forceRefresh]
+     * (manual update checks pass true).
+     */
+    fun fetchLatestRelease(
+        owner: String,
+        repo: String,
+        forceRefresh: Boolean = false
+    ): ReleaseInfo {
+        val cacheKey = "$owner/$repo"
+        if (!forceRefresh) {
+            synchronized(releaseCache) { releaseCache[cacheKey]?.let { return it } }
+        }
         val url = URL("https://api.github.com/repos/$owner/$repo/releases/latest")
         val conn = url.openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.5.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.6.0 (Android)")
         try {
             val code = conn.responseCode
             if (code == 404) throw LocalizedException(R.string.error_no_release)
@@ -31,7 +48,7 @@ object GitHubApi {
                 ?: throw LocalizedException(R.string.error_no_files)
             val apk = pickApk(assets)
                 ?: throw LocalizedException(R.string.error_no_apk)
-            return ReleaseInfo(
+            val release = ReleaseInfo(
                 tag = json.optString("tag_name"),
                 name = json.optString("name"),
                 publishedAt = json.optString("published_at"),
@@ -40,6 +57,8 @@ object GitHubApi {
                 apkSizeBytes = apk.second,
                 downloadUrl = apk.third
             )
+            synchronized(releaseCache) { releaseCache[cacheKey] = release }
+            return release
         } finally {
             conn.disconnect()
         }
@@ -50,7 +69,7 @@ object GitHubApi {
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.5.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.6.0 (Android)")
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -170,5 +189,88 @@ object GitHubApi {
         }
         val best = candidates.maxByOrNull { it.score } ?: return null
         return Triple(best.name, best.size, best.url)
+    }
+
+    /**
+     * Searches GitHub for Android-app repositories matching [query],
+     * most-starred first. The first page tries `topic:android` (repos
+     * that tag themselves as Android apps); when that finds almost
+     * nothing, it retries with a broader name/description search so
+     * untagged apps still show up. Later pages reuse the query that
+     * worked ([effectiveQuery] from the previous page).
+     *
+     * The unauthenticated search limit is 10 requests/minute; hitting
+     * it throws a [LocalizedException] with a readable message.
+     * Network: call on IO.
+     */
+    fun searchRepos(
+        query: String,
+        page: Int = 1,
+        effectiveQuery: String? = null
+    ): GitHubSearchPage {
+        val clean = query.trim()
+        if (effectiveQuery != null) {
+            return runSearch(effectiveQuery, page)
+        }
+        val topicQuery = "$clean topic:android"
+        val first = runSearch(topicQuery, page)
+        if (first.totalCount >= 5 || page > 1) return first
+        val broadQuery = "$clean in:name,description"
+        val broad = runSearch(broadQuery, page)
+        return if (broad.totalCount > first.totalCount) broad else first
+    }
+
+    private fun runSearch(effectiveQuery: String, page: Int): GitHubSearchPage {
+        val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
+        val url = URL(
+            "https://api.github.com/search/repositories" +
+                "?q=$encoded&sort=stars&order=desc&per_page=30&page=$page"
+        )
+        val conn = url.openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.6.0 (Android)")
+        try {
+            val code = conn.responseCode
+            if (code == 403 || code == 429) {
+                throw LocalizedException(R.string.error_search_rate_limit)
+            }
+            if (code !in 200..299) {
+                throw LocalizedException(R.string.error_github_http, code)
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val items = json.optJSONArray("items")
+            val results = mutableListOf<GitHubRepoResult>()
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    val item = items.getJSONObject(i)
+                    if (item.optBoolean("archived", false)) continue
+                    val ownerObj = item.optJSONObject("owner") ?: continue
+                    val owner = ownerObj.optString("login")
+                    val repo = item.optString("name")
+                    if (owner.isBlank() || repo.isBlank()) continue
+                    results.add(
+                        GitHubRepoResult(
+                            owner = owner,
+                            repo = repo,
+                            description = item.optString("description"),
+                            stars = item.optInt("stargazers_count"),
+                            language = item.optString("language"),
+                            avatarUrl = ownerObj.optString("avatar_url")
+                        )
+                    )
+                }
+            }
+            return GitHubSearchPage(
+                results = results,
+                totalCount = json.optInt("total_count"),
+                effectiveQuery = effectiveQuery,
+                page = page
+            )
+        } finally {
+            conn.disconnect()
+        }
     }
 }
