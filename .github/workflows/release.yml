@@ -29,11 +29,15 @@ jobs:
       - name: Restore signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/key.jks"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/key.jks" >> "$GITHUB_ENV"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Signing secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD and KEY_ALIAS are all required for a release build."
+            exit 1
           fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/key.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/key.jks" >> "$GITHUB_ENV"
 
       - name: Test and build release APK
         env:
@@ -44,12 +48,19 @@ jobs:
       - name: Rename APK
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          case "$APK" in
+            *unsigned*)
+              echo "::error::Release APK is unsigned: $APK"
+              exit 1
+              ;;
+          esac
           cp "$APK" "Rave-Store-${GITHUB_REF_NAME}.apk"
           ls -lh Rave-Store-*.apk
 
       - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
           files: Rave-Store-*.apk
           generate_release_notes: true
-          
