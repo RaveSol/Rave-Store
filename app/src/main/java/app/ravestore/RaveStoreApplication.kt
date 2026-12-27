@@ -15,6 +15,12 @@ import java.io.File
  */
 class RaveStoreApplication : Application(), ImageLoaderFactory {
 
+    override fun onCreate() {
+        super.onCreate()
+        // Disk cache + rate-limit state for the GitHub API client.
+        GitHubApi.init(this)
+    }
+
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             .memoryCache {

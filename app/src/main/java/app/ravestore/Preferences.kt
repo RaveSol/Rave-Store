@@ -60,6 +60,10 @@ object SettingsStore {
     private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
     private const val KEY_SOUND = "sound_enabled"
     private const val KEY_ANIMATED_BG = "animated_background"
+    private const val KEY_GITHUB_TOKEN = "github_token"
+    private const val KEY_RATE_LIMIT = "rate_limit"
+    private const val KEY_RATE_REMAINING = "rate_remaining"
+    private const val KEY_RATE_RESET = "rate_reset"
 
     fun load(context: Context): UserSettings {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -103,6 +107,62 @@ object SettingsStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putLong(KEY_LAST_UPDATE_CHECK, atMillis)
+            .apply()
+    }
+
+    /**
+     * The optional GitHub token. Deliberately NOT part of
+     * [UserSettings]: it is stored only on this device, is never
+     * included in the export JSON, and is only ever sent to
+     * api.github.com as an Authorization header.
+     */
+    fun loadGitHubToken(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_GITHUB_TOKEN, null)
+            ?.takeIf { it.isNotBlank() }
+
+    fun saveGitHubToken(context: Context, token: String?) {
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+        if (token.isNullOrBlank()) {
+            editor.remove(KEY_GITHUB_TOKEN)
+        } else {
+            editor.putString(KEY_GITHUB_TOKEN, token.trim())
+        }
+        editor.apply()
+    }
+
+    /** Last known core API budget, for the settings indicator. */
+    fun saveRateInfo(
+        context: Context,
+        limit: Int,
+        remaining: Int,
+        resetEpochSec: Long
+    ) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_RATE_LIMIT, limit)
+            .putInt(KEY_RATE_REMAINING, remaining)
+            .putLong(KEY_RATE_RESET, resetEpochSec)
+            .apply()
+    }
+
+    fun loadRateInfo(context: Context): GitHubApi.RateInfo? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val limit = prefs.getInt(KEY_RATE_LIMIT, -1)
+        val remaining = prefs.getInt(KEY_RATE_REMAINING, -1)
+        if (limit < 0 || remaining < 0) return null
+        return GitHubApi.RateInfo(
+            limit, remaining, prefs.getLong(KEY_RATE_RESET, 0L)
+        )
+    }
+
+    fun clearRateInfo(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_RATE_LIMIT)
+            .remove(KEY_RATE_REMAINING)
+            .remove(KEY_RATE_RESET)
             .apply()
     }
 

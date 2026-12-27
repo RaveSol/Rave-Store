@@ -51,7 +51,7 @@ object Installer {
         var conn = URL(downloadUrl).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
-        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.8.0 (Android)")
         // GitHub download links redirect; HttpURLConnection follows
         // same-protocol redirects itself, otherwise follow manually.
         var redirects = 0
@@ -62,7 +62,7 @@ object Installer {
             conn = URL(location).openConnection() as HttpURLConnection
             conn.connectTimeout = 15_000
             conn.readTimeout = 30_000
-            conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
+            conn.setRequestProperty("User-Agent", "RaveStore/0.8.0 (Android)")
             redirects++
         }
         try {

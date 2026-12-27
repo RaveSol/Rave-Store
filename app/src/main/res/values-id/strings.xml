@@ -235,4 +235,28 @@
     <string name="settings_animated_bg">Latar animasi</string>
     <string name="settings_animated_bg_desc">Titik-titik melayang perlahan di latar hitam</string>
     <string name="version_selected_msg">Versi %1$s dipilih</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">Token dan batas permintaan</string>
+    <string name="github_token_title">Token GitHub (opsional)</string>
+    <string name="github_token_desc">Tanpa token, GitHub mengizinkan 60 permintaan per jam. Dengan token Anda sendiri menjadi 5000 per jam, jadi pemeriksaan pembaruan dan halaman aplikasi hampir tidak pernah mencapai batas. Token hanya disimpan di perangkat ini, tidak pernah disertakan dalam ekspor, dan hanya dikirim ke GitHub.</string>
+    <string name="github_token_how">Buat di github.com/settings/tokens. Akses baca-saja ke repositori publik sudah cukup: untuk token klasik centang hanya "public_repo", untuk token fine-grained izinkan repositori publik (baca-saja).</string>
+    <string name="github_open_token_page">Buka halaman token</string>
+    <string name="github_token_active">Ada token tersimpan di perangkat ini.</string>
+    <string name="github_token_hint">Tempel token Anda di sini</string>
+    <string name="github_token_save">Simpan token</string>
+    <string name="github_token_remove">Hapus token</string>
+    <string name="github_token_saved_msg">Token tersimpan. Batas permintaan naik.</string>
+    <string name="github_token_removed_msg">Token dihapus.</string>
+    <string name="github_token_invalid">GitHub menolak token ini. Periksa dan coba lagi.</string>
+    <string name="github_budget_title">Anggaran permintaan</string>
+    <string name="github_rate_remaining">Permintaan tersisa: %1$d dari %2$d · reset pukul %3$s</string>
+    <string name="github_rate_unknown">Info batas akan muncul setelah permintaan GitHub berikutnya.</string>
+    <string name="error_rate_limit_at">Batas permintaan GitHub tercapai. Reset pukul %1$s.</string>
+    <string name="error_search_rate_limit_at">Batas pencarian GitHub tercapai. Reset pukul %1$s.</string>
+    <string name="error_network">Tidak ada koneksi. Periksa internet Anda dan coba lagi.</string>
+    <string name="cached_data_note">Menampilkan data tersimpan. Batas GitHub reset pukul %1$s.</string>
+    <string name="cached_data_note_offline">Menampilkan data tersimpan (offline).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="other">%1$d aplikasi akan diperiksa lagi setelah pukul %2$s (batas GitHub).</item>
+    </plurals>
 </resources>

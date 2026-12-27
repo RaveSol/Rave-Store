@@ -235,4 +235,28 @@
     <string name="settings_animated_bg">Hareketli arka plan</string>
     <string name="settings_animated_bg_desc">Siyah arka planda yavaşça süzülen noktalar</string>
     <string name="version_selected_msg">%1$s sürümü seçildi</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">Token ve istek sınırı</string>
+    <string name="github_token_title">GitHub tokenı (isteğe bağlı)</string>
+    <string name="github_token_desc">Token olmadan GitHub saatte 60 isteğe izin veriyor. Kendi tokenınla bu sınır saatte 5000 oluyor; güncelleme kontrolleri ve uygulama sayfaları sınıra neredeyse hiç takılmıyor. Token sadece bu cihazda saklanıyor, dışa aktarıma dahil edilmiyor ve sadece GitHub\'a gönderiliyor.</string>
+    <string name="github_token_how">github.com/settings/tokens adresinden oluşturabilirsin. Genel (public) repolara salt okunur erişim yeterli: klasik tokenda sadece "public_repo" işaretle, fine-grained tokenda genel repolara salt okunur izin ver.</string>
+    <string name="github_open_token_page">Token sayfasını aç</string>
+    <string name="github_token_active">Bu cihazda kayıtlı bir token var.</string>
+    <string name="github_token_hint">Tokenını buraya yapıştır</string>
+    <string name="github_token_save">Tokenı kaydet</string>
+    <string name="github_token_remove">Tokenı kaldır</string>
+    <string name="github_token_saved_msg">Token kaydedildi. İstek sınırı yükseldi.</string>
+    <string name="github_token_removed_msg">Token kaldırıldı.</string>
+    <string name="github_token_invalid">GitHub bu tokenı kabul etmedi. Kontrol edip tekrar dene.</string>
+    <string name="github_budget_title">İstek hakkı</string>
+    <string name="github_rate_remaining">Kalan istek: %1$d / %2$d · sıfırlanma: %3$s</string>
+    <string name="github_rate_unknown">İstek sınırı bilgisi bir sonraki GitHub isteğinden sonra görünecek.</string>
+    <string name="error_rate_limit_at">GitHub istek sınırına ulaşıldı. Sınır %1$s saatinde sıfırlanıyor.</string>
+    <string name="error_search_rate_limit_at">GitHub arama sınırına ulaşıldı. Sınır %1$s saatinde sıfırlanıyor.</string>
+    <string name="error_network">Bağlantı yok. İnternetini kontrol edip tekrar dene.</string>
+    <string name="cached_data_note">Kaydedilmiş veri gösteriliyor. GitHub sınırı %1$s saatinde sıfırlanıyor.</string>
+    <string name="cached_data_note_offline">Kaydedilmiş veri gösteriliyor (çevrimdışı).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="other">%1$d uygulama %2$s sonrasında tekrar kontrol edilecek (GitHub sınırı).</item>
+    </plurals>
 </resources>

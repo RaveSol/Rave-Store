@@ -260,4 +260,33 @@
     <string name="settings_animated_bg">خلفية متحركة</string>
     <string name="settings_animated_bg_desc">نقاط تنجرف ببطء على الخلفية السوداء</string>
     <string name="version_selected_msg">تم اختيار الإصدار %1$s</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">الرمز وحدّ الطلبات</string>
+    <string name="github_token_title">رمز GitHub (اختياري)</string>
+    <string name="github_token_desc">بدون رمز يسمح GitHub بـ 60 طلبًا في الساعة. برمزك الخاص يصبح الحدّ 5000 في الساعة، فلا تكاد فحوصات التحديث وصفحات التطبيقات تصل إلى الحدّ. يُحفظ الرمز على هذا الجهاز فقط، ولا يُضمَّن أبدًا في التصدير، ولا يُرسل إلا إلى GitHub.</string>
+    <string name="github_token_how">أنشئ واحدًا من github.com/settings/tokens. يكفي الوصول للقراءة فقط إلى المستودعات العامة: في الرمز الكلاسيكي حدّد "public_repo" فقط، وفي الرمز الدقيق اسمح بالمستودعات العامة (قراءة فقط).</string>
+    <string name="github_open_token_page">فتح صفحة الرموز</string>
+    <string name="github_token_active">يوجد رمز محفوظ على هذا الجهاز.</string>
+    <string name="github_token_hint">الصق رمزك هنا</string>
+    <string name="github_token_save">حفظ الرمز</string>
+    <string name="github_token_remove">إزالة الرمز</string>
+    <string name="github_token_saved_msg">تم حفظ الرمز. ارتفع حدّ الطلبات.</string>
+    <string name="github_token_removed_msg">تمت إزالة الرمز.</string>
+    <string name="github_token_invalid">رفض GitHub هذا الرمز. تحقق منه وحاول مجددًا.</string>
+    <string name="github_budget_title">ميزانية الطلبات</string>
+    <string name="github_rate_remaining">الطلبات المتبقية: %1$d من %2$d · إعادة التعيين في %3$s</string>
+    <string name="github_rate_unknown">ستظهر معلومات الحدّ بعد طلب GitHub التالي.</string>
+    <string name="error_rate_limit_at">تم بلوغ حدّ طلبات GitHub. إعادة التعيين في %1$s.</string>
+    <string name="error_search_rate_limit_at">تم بلوغ حدّ بحث GitHub. إعادة التعيين في %1$s.</string>
+    <string name="error_network">لا يوجد اتصال. تحقق من الإنترنت وحاول مجددًا.</string>
+    <string name="cached_data_note">يتم عرض البيانات المحفوظة. يُعاد تعيين حدّ GitHub في %1$s.</string>
+    <string name="cached_data_note_offline">يتم عرض البيانات المحفوظة (دون اتصال).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="zero">ستتم إعادة فحص %1$d تطبيق بعد %2$s (حدّ GitHub).</item>
+        <item quantity="one">ستتم إعادة فحص %1$d تطبيق بعد %2$s (حدّ GitHub).</item>
+        <item quantity="two">ستتم إعادة فحص %1$d تطبيقين بعد %2$s (حدّ GitHub).</item>
+        <item quantity="few">ستتم إعادة فحص %1$d تطبيقات بعد %2$s (حدّ GitHub).</item>
+        <item quantity="many">ستتم إعادة فحص %1$d تطبيقًا بعد %2$s (حدّ GitHub).</item>
+        <item quantity="other">ستتم إعادة فحص %1$d تطبيق بعد %2$s (حدّ GitHub).</item>
+    </plurals>
 </resources>

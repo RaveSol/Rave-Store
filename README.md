@@ -6,7 +6,7 @@ keeping them up to date by hand gets old fast. Rave Store keeps a
 catalog of such apps in one place: you can browse them, install them,
 and see when a new version comes out.
 
-It is still early (v0.7), so expect rough edges.
+It is still early (v0.8), so expect rough edges.
 
 ## What it does
 
@@ -41,6 +41,12 @@ It is still early (v0.7), so expect rough edges.
   and finished downloads. Both can be turned off in Settings.
 - Export and import your added repos and favorites as JSON, so moving
   to a new phone does not mean starting over.
+- GitHub answers are cached on the phone (with ETags), so reopening
+  app pages and repeating update checks usually costs no requests at
+  all, and when GitHub's limit is used up the saved data is shown
+  instead of an error. If you add your own GitHub token in
+  Settings > GitHub, the limit rises from 60 to 5000 requests/hour;
+  the token stays on your device and is never included in exports.
 - Add any GitHub repo by link if it publishes an APK in its releases
   and it is not in the catalog yet.
 - First-run setup for language, theme (dark/light), accent color and
@@ -94,8 +100,23 @@ and no account; everything happens on the phone.
   release and pick the most suitable APK (arm64-v8a first, then
   universal; debug builds are skipped). Unauthenticated API calls are
   limited to 60 per hour per IP, which is why the catalog is bundled
-  instead of fetched. GitHub search has its own limit of 10 searches
-  per minute; the app says so when you hit it.
+  instead of fetched. To live inside that budget, API responses are
+  kept in a persistent on-device cache with their ETags: fresh
+  entries are used without any request, revalidation sends
+  If-None-Match (a 304 answer does not count against the limit), and
+  when the limit is exhausted the saved copy is shown with a note
+  saying when it resets. Update checks only cover apps you have
+  installed, never the whole catalog. GitHub search has its own
+  limit of 10 searches per minute; results are cached briefly and
+  the app says when the limit resets.
+- Optionally, you can paste your own GitHub token in
+  Settings > GitHub. Create one at github.com/settings/tokens;
+  read-only access to public repositories is enough (classic token:
+  only `public_repo`; fine-grained: public repositories, read-only).
+  With a token the limit is 5000 requests/hour. The token is stored
+  only on your device, is sent only to api.github.com, and is never
+  included in the export JSON. The same settings page shows how many
+  requests are left and when the budget resets.
 - Downloads go to the app cache and are handed to the system installer.
   Nothing is installed silently.
 

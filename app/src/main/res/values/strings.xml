@@ -240,4 +240,29 @@
     <string name="settings_animated_bg">Animated background</string>
     <string name="settings_animated_bg_desc">Slowly drifting dots on the black background</string>
     <string name="version_selected_msg">Version %1$s selected</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">Token and request limit</string>
+    <string name="github_token_title">GitHub token (optional)</string>
+    <string name="github_token_desc">Without a token, GitHub allows 60 requests per hour. With your own token it is 5000 per hour, so update checks and app pages almost never hit the limit. The token is stored only on this device, is never included in exports, and is only sent to GitHub.</string>
+    <string name="github_token_how">Create one at github.com/settings/tokens. Read-only access to public repositories is enough: for a classic token tick only "public_repo", for a fine-grained token allow public repositories (read-only).</string>
+    <string name="github_open_token_page">Open token page</string>
+    <string name="github_token_active">A token is saved on this device.</string>
+    <string name="github_token_hint">Paste your token here</string>
+    <string name="github_token_save">Save token</string>
+    <string name="github_token_remove">Remove token</string>
+    <string name="github_token_saved_msg">Token saved. Request limit raised.</string>
+    <string name="github_token_removed_msg">Token removed.</string>
+    <string name="github_token_invalid">GitHub rejected this token. Check it and try again.</string>
+    <string name="github_budget_title">Request budget</string>
+    <string name="github_rate_remaining">Requests left: %1$d of %2$d · resets at %3$s</string>
+    <string name="github_rate_unknown">Request limit info will appear after the next GitHub request.</string>
+    <string name="error_rate_limit_at">GitHub request limit reached. It resets at %1$s.</string>
+    <string name="error_search_rate_limit_at">GitHub search limit reached. It resets at %1$s.</string>
+    <string name="error_network">No connection. Check your internet and try again.</string>
+    <string name="cached_data_note">Showing saved data. GitHub limit resets at %1$s.</string>
+    <string name="cached_data_note_offline">Showing saved data (offline).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="one">%1$d app will be checked again after %2$s (GitHub limit).</item>
+        <item quantity="other">%1$d apps will be checked again after %2$s (GitHub limit).</item>
+    </plurals>
 </resources>

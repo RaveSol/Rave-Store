@@ -175,6 +175,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -186,6 +187,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.launch
@@ -570,6 +572,10 @@ private fun RaveStoreApp(
     var checkingUpdates by remember { mutableStateOf(false) }
     var checkError by remember { mutableStateOf<String?>(null) }
 
+    // Update checks only ever target installed apps (which includes
+    // tracked/favorited ones that are installed) — never the whole
+    // catalog. Cached releases make repeat checks free; a manual
+    // check revalidates with ETags instead of burning the budget.
     fun checkUpdates(
         targets: List<Pair<CatalogApp, String>>,
         forceRefresh: Boolean = false
@@ -600,9 +606,20 @@ private fun RaveStoreApp(
             val failures = fetched.size - results.size
             updateResults.putAll(results)
             if (failures > 0) {
-                checkError = context.resources.getQuantityString(
-                    R.plurals.check_failed_count, failures, failures
-                )
+                // Calm note, not an alarm: with the disk cache this
+                // only happens for apps never checked before, and
+                // they are simply retried after the limit resets.
+                val resetText = GitHubApi.rateResetTimeText()
+                checkError = if (resetText != null) {
+                    context.resources.getQuantityString(
+                        R.plurals.check_waiting_count,
+                        failures, failures, resetText
+                    )
+                } else {
+                    context.resources.getQuantityString(
+                        R.plurals.check_failed_count, failures, failures
+                    )
+                }
             }
             checkingUpdates = false
             // Persist only the timestamp; a full settings save here
@@ -2452,7 +2469,10 @@ private fun MyAppsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = checkError,
-                    color = MaterialTheme.colorScheme.error,
+                    // Calm information (saved data / retry later),
+                    // not a failure alarm.
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
@@ -2690,6 +2710,7 @@ private fun DetailScreen(
     val tasks by DownloadManager.tasks.collectAsState()
     val task = tasks.firstOrNull { it.id == app.id }
 
+    val detailScrollState = rememberScrollState()
     LaunchedEffect(app.id) {
         loading = true
         error = null
@@ -2713,25 +2734,30 @@ private fun DetailScreen(
         } finally {
             loading = false
         }
-    }
-    // Repo facts + screenshots load alongside; failures just hide
-    // those sections.
-    LaunchedEffect(app.id) {
-        // Repo facts and screenshots in parallel, not one after another.
-        val infoDeferred = async(Dispatchers.IO) {
+        // Repo facts load after the release (the thing the user came
+        // for), not in a parallel burst; failure just hides them.
+        repoInfo = withContext(Dispatchers.IO) {
             GitHubApi.fetchRepoInfo(app.owner, app.repo)
         }
-        val shotsDeferred = async(Dispatchers.IO) {
+    }
+    // Screenshots are only fetched once the user actually scrolls
+    // towards that section (or the whole page fits on screen), so
+    // opening a detail page and going straight back costs one
+    // request, not three to five.
+    LaunchedEffect(app.id) {
+        snapshotFlow { detailScrollState.value to detailScrollState.maxValue }
+            .first { (value, max) ->
+                value > 150 || (max != Int.MAX_VALUE && max <= 150)
+            }
+        screenshots = withContext(Dispatchers.IO) {
             GitHubApi.fetchScreenshots(app.owner, app.repo)
         }
-        repoInfo = infoDeferred.await()
-        screenshots = shotsDeferred.await()
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(detailScrollState)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2911,6 +2937,24 @@ private fun DetailScreen(
             release != null -> {
                 val r = release!!
                 val update = Installer.hasUpdate(installed, r.tag)
+                if (r.stale) {
+                    // Saved copy shown because GitHub could not be
+                    // re-asked (limit used up or offline): calm note
+                    // with the reset time, not an error.
+                    val resetText = GitHubApi.rateResetTimeText()
+                    Text(
+                        text = if (resetText != null) {
+                            stringResource(
+                                R.string.cached_data_note, resetText
+                            )
+                        } else {
+                            stringResource(R.string.cached_data_note_offline)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 // Active download progress (animated)
                 AnimatedVisibility(
@@ -4445,6 +4489,10 @@ private enum class SettingsSection(
         R.string.settings_catalog_data, R.string.settings_catalog_data_sub,
         Icons.Filled.Storage
     ),
+    GITHUB(
+        R.string.settings_github, R.string.settings_github_sub,
+        Icons.Filled.Code
+    ),
     ABOUT(
         R.string.settings_about, R.string.settings_about_sub,
         Icons.Filled.Info
@@ -4728,6 +4776,9 @@ private fun SettingsScreen(
                             onCatalogChanged = onCatalogChanged
                         )
                     }
+                    SettingsSection.GITHUB -> {
+                        GitHubSettings()
+                    }
                     SettingsSection.ABOUT -> {
                         Text(
                             text = "RAVE STORE",
@@ -4932,4 +4983,189 @@ private fun CatalogDataSettings(
             fontWeight = FontWeight.Bold
         )
     }
+}
+
+/**
+ * Optional GitHub token + request-budget indicator.
+ *
+ * Without a token GitHub allows 60 API requests/hour per IP; with
+ * the user's own token it is 5000/hour. The token is stored only on
+ * this device (never exported, never logged) and is only sent to
+ * api.github.com. The budget line is refreshed via /rate_limit,
+ * which does not count against the limit.
+ */
+@Composable
+private fun GitHubSettings() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tokenInput by remember { mutableStateOf("") }
+    var hasToken by remember {
+        mutableStateOf(SettingsStore.loadGitHubToken(context) != null)
+    }
+    var rateInfo by remember { mutableStateOf(GitHubApi.rateInfo()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun refreshBudget() {
+        scope.launch {
+            try {
+                rateInfo = withContext(Dispatchers.IO) {
+                    GitHubApi.fetchRateLimit()
+                } ?: rateInfo
+            } catch (e: Exception) {
+                // Keep showing the last known budget.
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { refreshBudget() }
+
+    Text(
+        text = stringResource(R.string.github_token_title),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = stringResource(R.string.github_token_desc),
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    Text(
+        text = stringResource(R.string.github_token_how),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    OutlinedButton(
+        onClick = {
+            context.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://github.com/settings/tokens")
+                )
+            )
+        },
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Icon(Icons.Filled.OpenInBrowser, contentDescription = null)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(stringResource(R.string.github_open_token_page))
+    }
+    if (hasToken) {
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = stringResource(R.string.github_token_active),
+            color = RaveBadgeGreen,
+            fontWeight = FontWeight.Bold
+        )
+    }
+    Spacer(modifier = Modifier.height(16.dp))
+    OutlinedTextField(
+        value = tokenInput,
+        onValueChange = { tokenInput = it },
+        placeholder = { Text(stringResource(R.string.github_token_hint)) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    Button(
+        enabled = tokenInput.isNotBlank() && !busy,
+        onClick = {
+            busy = true
+            message = null
+            SettingsStore.saveGitHubToken(context, tokenInput)
+            GitHubApi.onTokenChanged()
+            tokenInput = ""
+            hasToken = true
+            scope.launch {
+                try {
+                    rateInfo = withContext(Dispatchers.IO) {
+                        GitHubApi.fetchRateLimit()
+                    }
+                    message = context.getString(
+                        R.string.github_token_saved_msg
+                    )
+                    messageIsError = false
+                    UiSounds.favorite()
+                    AppMessages.show(message!!)
+                } catch (e: Exception) {
+                    // Rejected token: do not keep it.
+                    SettingsStore.saveGitHubToken(context, null)
+                    GitHubApi.onTokenChanged()
+                    hasToken = false
+                    message = e.localizedMessage(context)
+                    messageIsError = true
+                }
+                busy = false
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+    ) {
+        Text(
+            stringResource(R.string.github_token_save),
+            fontWeight = FontWeight.Bold
+        )
+    }
+    if (hasToken) {
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            enabled = !busy,
+            onClick = {
+                SettingsStore.saveGitHubToken(context, null)
+                GitHubApi.onTokenChanged()
+                hasToken = false
+                message = context.getString(R.string.github_token_removed_msg)
+                messageIsError = false
+                AppMessages.show(message!!)
+                refreshBudget()
+            },
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(stringResource(R.string.github_token_remove))
+        }
+    }
+    if (message != null) {
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = message!!,
+            color = if (messageIsError) {
+                MaterialTheme.colorScheme.error
+            } else {
+                RaveBadgeGreen
+            },
+            fontWeight = FontWeight.Bold
+        )
+    }
+
+    Spacer(modifier = Modifier.height(28.dp))
+    Text(
+        text = stringResource(R.string.github_budget_title),
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    val info = rateInfo
+    Text(
+        text = if (info != null) {
+            stringResource(
+                R.string.github_rate_remaining,
+                info.remaining,
+                info.limit,
+                java.text.SimpleDateFormat(
+                    "HH:mm", Locale.getDefault()
+                ).format(java.util.Date(info.resetEpochSec * 1000))
+            )
+        } else {
+            stringResource(R.string.github_rate_unknown)
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }

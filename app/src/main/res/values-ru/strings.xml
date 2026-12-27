@@ -250,4 +250,31 @@
     <string name="settings_animated_bg">Анимированный фон</string>
     <string name="settings_animated_bg_desc">Медленно дрейфующие точки на чёрном фоне</string>
     <string name="version_selected_msg">Выбрана версия %1$s</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">Токен и лимит запросов</string>
+    <string name="github_token_title">Токен GitHub (необязательно)</string>
+    <string name="github_token_desc">Без токена GitHub разрешает 60 запросов в час. С вашим токеном — 5000 в час, поэтому проверки обновлений и страницы приложений почти никогда не упираются в лимит. Токен хранится только на этом устройстве, никогда не попадает в экспорт и отправляется только на GitHub.</string>
+    <string name="github_token_how">Создайте его на github.com/settings/tokens. Достаточно доступа только для чтения к публичным репозиториям: у классического токена отметьте только "public_repo", у fine-grained разрешите публичные репозитории (только чтение).</string>
+    <string name="github_open_token_page">Открыть страницу токенов</string>
+    <string name="github_token_active">На этом устройстве сохранён токен.</string>
+    <string name="github_token_hint">Вставьте токен сюда</string>
+    <string name="github_token_save">Сохранить токен</string>
+    <string name="github_token_remove">Удалить токен</string>
+    <string name="github_token_saved_msg">Токен сохранён. Лимит запросов повышен.</string>
+    <string name="github_token_removed_msg">Токен удалён.</string>
+    <string name="github_token_invalid">GitHub отклонил этот токен. Проверьте его и попробуйте снова.</string>
+    <string name="github_budget_title">Бюджет запросов</string>
+    <string name="github_rate_remaining">Осталось запросов: %1$d из %2$d · сброс в %3$s</string>
+    <string name="github_rate_unknown">Информация о лимите появится после следующего запроса к GitHub.</string>
+    <string name="error_rate_limit_at">Лимит запросов GitHub исчерпан. Сброс в %1$s.</string>
+    <string name="error_search_rate_limit_at">Лимит поиска GitHub исчерпан. Сброс в %1$s.</string>
+    <string name="error_network">Нет соединения. Проверьте интернет и попробуйте снова.</string>
+    <string name="cached_data_note">Показаны сохранённые данные. Лимит GitHub сбросится в %1$s.</string>
+    <string name="cached_data_note_offline">Показаны сохранённые данные (офлайн).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="one">%1$d приложение будет проверено снова после %2$s (лимит GitHub).</item>
+        <item quantity="few">%1$d приложения будут проверены снова после %2$s (лимит GitHub).</item>
+        <item quantity="many">%1$d приложений будут проверены снова после %2$s (лимит GitHub).</item>
+        <item quantity="other">%1$d приложений будут проверены снова после %2$s (лимит GitHub).</item>
+    </plurals>
 </resources>

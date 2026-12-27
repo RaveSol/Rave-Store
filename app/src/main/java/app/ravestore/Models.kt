@@ -37,7 +37,13 @@ data class ReleaseInfo(
     val notes: String,
     val apkName: String,
     val apkSizeBytes: Long,
-    val downloadUrl: String
+    val downloadUrl: String,
+    /**
+     * True when this copy came from the saved cache because GitHub
+     * could not be re-asked (rate limit or no connection). The UI
+     * shows a calm "saved data" note instead of an error.
+     */
+    val stale: Boolean = false
 )
 
 /**

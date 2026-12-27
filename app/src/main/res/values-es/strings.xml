@@ -240,4 +240,29 @@
     <string name="settings_animated_bg">Fondo animado</string>
     <string name="settings_animated_bg_desc">Puntos que se mueven despacio sobre el fondo negro</string>
     <string name="version_selected_msg">Versión %1$s seleccionada</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">Token y límite de solicitudes</string>
+    <string name="github_token_title">Token de GitHub (opcional)</string>
+    <string name="github_token_desc">Sin token, GitHub permite 60 solicitudes por hora. Con tu propio token son 5000 por hora, así que las comprobaciones de actualizaciones y las páginas casi nunca llegan al límite. El token se guarda solo en este dispositivo, nunca se incluye en las exportaciones y solo se envía a GitHub.</string>
+    <string name="github_token_how">Crea uno en github.com/settings/tokens. Basta el acceso de solo lectura a repositorios públicos: en un token clásico marca solo "public_repo"; en uno de grano fino permite repositorios públicos (solo lectura).</string>
+    <string name="github_open_token_page">Abrir la página de tokens</string>
+    <string name="github_token_active">Hay un token guardado en este dispositivo.</string>
+    <string name="github_token_hint">Pega tu token aquí</string>
+    <string name="github_token_save">Guardar token</string>
+    <string name="github_token_remove">Eliminar token</string>
+    <string name="github_token_saved_msg">Token guardado. Límite de solicitudes ampliado.</string>
+    <string name="github_token_removed_msg">Token eliminado.</string>
+    <string name="github_token_invalid">GitHub rechazó este token. Revísalo e inténtalo de nuevo.</string>
+    <string name="github_budget_title">Presupuesto de solicitudes</string>
+    <string name="github_rate_remaining">Solicitudes restantes: %1$d de %2$d · se restablece a las %3$s</string>
+    <string name="github_rate_unknown">La información del límite aparecerá tras la próxima solicitud a GitHub.</string>
+    <string name="error_rate_limit_at">Límite de solicitudes de GitHub alcanzado. Se restablece a las %1$s.</string>
+    <string name="error_search_rate_limit_at">Límite de búsqueda de GitHub alcanzado. Se restablece a las %1$s.</string>
+    <string name="error_network">Sin conexión. Revisa tu internet e inténtalo de nuevo.</string>
+    <string name="cached_data_note">Mostrando datos guardados. El límite de GitHub se restablece a las %1$s.</string>
+    <string name="cached_data_note_offline">Mostrando datos guardados (sin conexión).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="one">%1$d aplicación se volverá a comprobar después de las %2$s (límite de GitHub).</item>
+        <item quantity="other">%1$d aplicaciones se volverán a comprobar después de las %2$s (límite de GitHub).</item>
+    </plurals>
 </resources>

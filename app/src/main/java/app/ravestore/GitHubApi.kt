@@ -1,17 +1,414 @@
 package app.ravestore
 
+import android.content.Context
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * GitHub REST API client. No networking library: HttpURLConnection +
- * org.json. Note the unauthenticated limit of 60 requests/hour; the
- * catalog is bundled, so the API is only called for detail views and
- * update checks.
+ * org.json.
+ *
+ * Rate limits are the main constraint: unauthenticated calls are
+ * limited to 60/hour per IP (search: 10/minute). Three things keep
+ * the app usable inside that budget:
+ *
+ * 1. A persistent disk cache. Every API response is stored with its
+ *    ETag; while it is fresh (TTL per endpoint) no request is made
+ *    at all, and revalidation sends If-None-Match, so a 304 answer
+ *    does not count against the limit. The cache survives restarts.
+ * 2. Stale-if-error: when the limit is used up (or the network is
+ *    down), the last saved response is shown instead of an error.
+ *    Once the limit is known to be exhausted, no further requests
+ *    are even attempted until the reset time.
+ * 3. An optional user token (Settings > GitHub) raises the limit to
+ *    5000/hour. It is stored only on the device and never exported.
  */
 object GitHubApi {
+
+    private const val USER_AGENT = "RaveStore/0.8.0 (Android)"
+    private const val HOUR = 60L * 60 * 1000
+    private const val DAY = 24 * HOUR
+
+    // How long a cached response is used without any request.
+    private const val TTL_RELEASE = HOUR
+    private const val TTL_RELEASES = HOUR
+    private const val TTL_REPO_INFO = 6 * HOUR
+    private const val TTL_SCREENSHOTS = 7 * DAY
+    private const val TTL_SEARCH = 5L * 60 * 1000
+
+    @Volatile
+    private var appContext: Context? = null
+
+    /** Call once from Application.onCreate. */
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        // Restore the last known rate-limit state so the settings
+        // screen can show it and exhausted limits short-circuit
+        // even after a restart.
+        SettingsStore.loadRateInfo(context)?.let { info ->
+            synchronized(rateLock) {
+                coreLimit = info.limit
+                coreRemaining = info.remaining
+                coreResetEpochSec = info.resetEpochSec
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Rate-limit state (core API and search have separate budgets)
+    // ---------------------------------------------------------------
+
+    private val rateLock = Any()
+    private var coreLimit = -1
+    private var coreRemaining = -1
+    private var coreResetEpochSec = 0L
+    private var searchRemaining = -1
+    private var searchResetEpochSec = 0L
+
+    /** Snapshot of the core API budget, for the settings screen. */
+    data class RateInfo(
+        val limit: Int,
+        val remaining: Int,
+        val resetEpochSec: Long
+    )
+
+    fun rateInfo(): RateInfo? = synchronized(rateLock) {
+        if (coreLimit < 0 || coreRemaining < 0) {
+            null
+        } else {
+            RateInfo(coreLimit, coreRemaining, coreResetEpochSec)
+        }
+    }
+
+    /** "HH:mm" reset time for messages, or null when unknown/past. */
+    fun rateResetTimeText(): String? {
+        val reset = synchronized(rateLock) { coreResetEpochSec }
+        if (reset * 1000 <= System.currentTimeMillis()) return null
+        return formatTime(reset)
+    }
+
+    private fun formatTime(epochSec: Long): String =
+        SimpleDateFormat("HH:mm", Locale.getDefault())
+            .format(Date(epochSec * 1000))
+
+    /**
+     * Forgets the known budget after the token changes, so a fresh
+     * token is not blocked by the old unauthenticated exhaustion.
+     */
+    fun onTokenChanged() {
+        synchronized(rateLock) {
+            coreLimit = -1
+            coreRemaining = -1
+            coreResetEpochSec = 0L
+            searchRemaining = -1
+            searchResetEpochSec = 0L
+        }
+        appContext?.let { SettingsStore.clearRateInfo(it) }
+    }
+
+    private fun recordRateHeaders(conn: HttpURLConnection, search: Boolean) {
+        val limit = conn.getHeaderField("X-RateLimit-Limit")?.toIntOrNull()
+        val remaining =
+            conn.getHeaderField("X-RateLimit-Remaining")?.toIntOrNull()
+        val reset = conn.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()
+        if (remaining == null || reset == null) return
+        // The resource header tells which budget this was; fall back
+        // to the caller's knowledge when it is absent.
+        val resource = conn.getHeaderField("X-RateLimit-Resource")
+        val isSearch = if (resource != null) resource == "search" else search
+        synchronized(rateLock) {
+            if (isSearch) {
+                searchRemaining = remaining
+                searchResetEpochSec = reset
+            } else {
+                if (limit != null) coreLimit = limit
+                coreRemaining = remaining
+                coreResetEpochSec = reset
+            }
+        }
+        if (!isSearch && limit != null) {
+            appContext?.let {
+                SettingsStore.saveRateInfo(it, limit, remaining, reset)
+            }
+        }
+    }
+
+    /** True when this budget is known to be exhausted right now. */
+    private fun budgetExhausted(search: Boolean): Boolean =
+        synchronized(rateLock) {
+            val remaining = if (search) searchRemaining else coreRemaining
+            val reset = if (search) searchResetEpochSec else coreResetEpochSec
+            remaining == 0 && reset * 1000 > System.currentTimeMillis()
+        }
+
+    private fun rateLimitException(search: Boolean): LocalizedException {
+        val reset = synchronized(rateLock) {
+            if (search) searchResetEpochSec else coreResetEpochSec
+        }
+        val resetText = if (reset * 1000 > System.currentTimeMillis()) {
+            formatTime(reset)
+        } else {
+            null
+        }
+        return when {
+            search && resetText != null -> LocalizedException(
+                R.string.error_search_rate_limit_at, resetText
+            )
+            search -> LocalizedException(R.string.error_search_rate_limit)
+            resetText != null -> LocalizedException(
+                R.string.error_rate_limit_at, resetText
+            )
+            else -> LocalizedException(R.string.error_rate_limit)
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Persistent ETag disk cache
+    // ---------------------------------------------------------------
+
+    private class CacheEntry(
+        val etag: String?,
+        val fetchedAt: Long,
+        val status: Int,
+        val body: String?
+    )
+
+    private class ApiResponse(
+        val status: Int,
+        val body: String?,
+        /** Served from cache because revalidation failed/limited. */
+        val stale: Boolean
+    )
+
+    private val cacheLock = Any()
+    private val memoryCache = mutableMapOf<String, CacheEntry>()
+
+    private fun cacheDir(): File? {
+        val context = appContext ?: return null
+        return File(context.cacheDir, "api_cache").apply { mkdirs() }
+    }
+
+    private fun cacheFile(url: String): File? {
+        val dir = cacheDir() ?: return null
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$digest.json")
+    }
+
+    private fun readCache(url: String): CacheEntry? {
+        synchronized(cacheLock) { memoryCache[url]?.let { return it } }
+        val file = cacheFile(url) ?: return null
+        val entry = try {
+            if (!file.exists()) return null
+            val json = JSONObject(file.readText())
+            CacheEntry(
+                etag = json.optString("etag").takeIf { it.isNotBlank() },
+                fetchedAt = json.optLong("fetchedAt"),
+                status = json.optInt("status"),
+                body = if (json.isNull("body")) null else json.optString("body")
+            )
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        synchronized(cacheLock) { memoryCache[url] = entry }
+        return entry
+    }
+
+    private fun writeCache(url: String, entry: CacheEntry) {
+        synchronized(cacheLock) { memoryCache[url] = entry }
+        val file = cacheFile(url) ?: return
+        try {
+            val json = JSONObject()
+                .put("url", url)
+                .put("etag", entry.etag ?: JSONObject.NULL)
+                .put("fetchedAt", entry.fetchedAt)
+                .put("status", entry.status)
+                .put("body", entry.body ?: JSONObject.NULL)
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(json.toString())
+            if (!tmp.renameTo(file)) {
+                file.writeText(json.toString())
+                tmp.delete()
+            }
+            pruneCache()
+        } catch (e: Exception) {
+            // Cache is best-effort; a failed write only costs a
+            // future request.
+        }
+    }
+
+    /** Keeps the cache bounded: oldest entries go first. */
+    private fun pruneCache() {
+        val dir = cacheDir() ?: return
+        val files = dir.listFiles { f -> f.name.endsWith(".json") }
+            ?: return
+        if (files.size <= 300) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - 300)
+            .forEach { it.delete() }
+    }
+
+    private fun openConnection(url: String): HttpURLConnection {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        conn.setRequestProperty("User-Agent", USER_AGENT)
+        // Optional user token: stored only on this device, sent only
+        // to api.github.com, never logged or exported.
+        val token = appContext?.let { SettingsStore.loadGitHubToken(it) }
+        if (!token.isNullOrBlank()) {
+            conn.setRequestProperty("Authorization", "Bearer $token")
+        }
+        return conn
+    }
+
+    /**
+     * GET with TTL + ETag revalidation + stale-if-error.
+     *
+     * Fresh cache returns without a request. Otherwise the request
+     * carries If-None-Match when an ETag is known (a 304 does not
+     * count against the rate limit). Rate-limit, server and network
+     * failures fall back to the cached copy when there is one.
+     * [forceRefresh] skips the TTL (manual refresh) but still uses
+     * the ETag, so an unchanged answer stays free.
+     */
+    private fun get(
+        url: String,
+        ttlMillis: Long,
+        forceRefresh: Boolean = false,
+        search: Boolean = false
+    ): ApiResponse {
+        val cached = readCache(url)
+        val now = System.currentTimeMillis()
+        if (cached != null && !forceRefresh &&
+            now - cached.fetchedAt < ttlMillis
+        ) {
+            return ApiResponse(cached.status, cached.body, stale = false)
+        }
+        // Known-exhausted budget: do not even ask until the reset.
+        if (budgetExhausted(search)) {
+            if (cached != null) {
+                return ApiResponse(cached.status, cached.body, stale = true)
+            }
+            throw rateLimitException(search)
+        }
+        val conn = openConnection(url)
+        cached?.etag?.let { conn.setRequestProperty("If-None-Match", it) }
+        try {
+            val code = conn.responseCode
+            recordRateHeaders(conn, search)
+            when {
+                code == 304 && cached != null -> {
+                    // Unchanged; refresh the TTL. 304s are free.
+                    writeCache(
+                        url,
+                        CacheEntry(cached.etag, now, cached.status, cached.body)
+                    )
+                    return ApiResponse(cached.status, cached.body, stale = false)
+                }
+                code in 200..299 -> {
+                    val body = conn.inputStream.bufferedReader()
+                        .use { it.readText() }
+                    writeCache(
+                        url,
+                        CacheEntry(conn.getHeaderField("ETag"), now, code, body)
+                    )
+                    return ApiResponse(code, body, stale = false)
+                }
+                code == 404 -> {
+                    // Negative caching: a missing release/screenshot
+                    // folder is not re-asked for the whole TTL.
+                    writeCache(url, CacheEntry(null, now, 404, null))
+                    return ApiResponse(404, null, stale = false)
+                }
+                code == 403 || code == 429 -> {
+                    if (cached != null) {
+                        return ApiResponse(
+                            cached.status, cached.body, stale = true
+                        )
+                    }
+                    throw rateLimitException(search)
+                }
+                code == 401 -> {
+                    if (cached != null) {
+                        return ApiResponse(
+                            cached.status, cached.body, stale = true
+                        )
+                    }
+                    throw LocalizedException(R.string.github_token_invalid)
+                }
+                else -> {
+                    if (cached != null) {
+                        return ApiResponse(
+                            cached.status, cached.body, stale = true
+                        )
+                    }
+                    throw LocalizedException(R.string.error_github_http, code)
+                }
+            }
+        } catch (e: IOException) {
+            if (cached != null) {
+                return ApiResponse(cached.status, cached.body, stale = true)
+            }
+            throw LocalizedException(R.string.error_network)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * Current core budget from /rate_limit. That endpoint does not
+     * count against the limit, so the settings screen can refresh
+     * the indicator (and validate a freshly saved token) for free.
+     * Throws [LocalizedException] when the saved token is rejected.
+     */
+    fun fetchRateLimit(): RateInfo? {
+        val conn = openConnection("https://api.github.com/rate_limit")
+        try {
+            val code = conn.responseCode
+            recordRateHeaders(conn, search = false)
+            if (code == 401) {
+                throw LocalizedException(R.string.github_token_invalid)
+            }
+            if (code !in 200..299) return rateInfo()
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val core = JSONObject(body)
+                .optJSONObject("resources")?.optJSONObject("core")
+                ?: return rateInfo()
+            val limit = core.optInt("limit", -1)
+            val remaining = core.optInt("remaining", -1)
+            val reset = core.optLong("reset", 0L)
+            if (limit < 0 || remaining < 0) return rateInfo()
+            synchronized(rateLock) {
+                coreLimit = limit
+                coreRemaining = remaining
+                coreResetEpochSec = reset
+            }
+            appContext?.let {
+                SettingsStore.saveRateInfo(it, limit, remaining, reset)
+            }
+            return RateInfo(limit, remaining, reset)
+        } catch (e: IOException) {
+            return rateInfo()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Endpoints
+    // ---------------------------------------------------------------
 
     /** Natural file-name order: "2.png" before "10.png". */
     private val naturalOrder = Comparator<String> { a, b ->
@@ -31,59 +428,42 @@ object GitHubApi {
         if (result != 0) result else chunksA.size.compareTo(chunksB.size)
     }
 
-    // Latest-release cache: reopening a detail page (or the update
-    // check having just run) does not hit the network again.
-    private val releaseCache = mutableMapOf<String, ReleaseInfo>()
-
     /**
      * Fetches the latest release and picks the best APK asset.
-     * Network: call on IO. Cached per repo unless [forceRefresh]
-     * (manual update checks pass true).
+     * Network: call on IO. Served from the disk cache while fresh;
+     * [forceRefresh] (manual update check) revalidates with the
+     * ETag. When the limit is exhausted the saved copy is returned
+     * with [ReleaseInfo.stale] set instead of throwing.
      */
     fun fetchLatestRelease(
         owner: String,
         repo: String,
         forceRefresh: Boolean = false
     ): ReleaseInfo {
-        val cacheKey = "$owner/$repo"
-        if (!forceRefresh) {
-            synchronized(releaseCache) { releaseCache[cacheKey]?.let { return it } }
+        val response = get(
+            "https://api.github.com/repos/$owner/$repo/releases/latest",
+            TTL_RELEASE,
+            forceRefresh
+        )
+        if (response.status == 404 || response.body == null) {
+            throw LocalizedException(R.string.error_no_release)
         }
-        val url = URL("https://api.github.com/repos/$owner/$repo/releases/latest")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 15_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
-        try {
-            val code = conn.responseCode
-            if (code == 404) throw LocalizedException(R.string.error_no_release)
-            if (code == 403) throw LocalizedException(R.string.error_rate_limit)
-            if (code !in 200..299) throw LocalizedException(R.string.error_github_http, code)
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val assets = json.optJSONArray("assets")
-                ?: throw LocalizedException(R.string.error_no_files)
-            val apk = pickApk(assets)
-                ?: throw LocalizedException(R.string.error_no_apk)
-            val release = ReleaseInfo(
-                tag = json.optString("tag_name"),
-                name = json.optString("name"),
-                publishedAt = json.optString("published_at"),
-                notes = json.optString("body"),
-                apkName = apk.first,
-                apkSizeBytes = apk.second,
-                downloadUrl = apk.third
-            )
-            synchronized(releaseCache) { releaseCache[cacheKey] = release }
-            return release
-        } finally {
-            conn.disconnect()
-        }
+        val json = JSONObject(response.body)
+        val assets = json.optJSONArray("assets")
+            ?: throw LocalizedException(R.string.error_no_files)
+        val apk = pickApk(assets)
+            ?: throw LocalizedException(R.string.error_no_apk)
+        return ReleaseInfo(
+            tag = json.optString("tag_name"),
+            name = json.optString("name"),
+            publishedAt = json.optString("published_at"),
+            notes = json.optString("body"),
+            apkName = apk.first,
+            apkSizeBytes = apk.second,
+            downloadUrl = apk.third,
+            stale = response.stale
+        )
     }
-
-    // Release-list cache for the version picker, per repo.
-    private val releaseListCache = mutableMapOf<String, List<ReleaseOption>>()
 
     /**
      * Recent releases for the version picker, newest first. Versions
@@ -91,112 +471,65 @@ object GitHubApi {
      * the picker can show them as unavailable. Network: call on IO.
      */
     fun fetchReleases(owner: String, repo: String): List<ReleaseOption> {
-        val cacheKey = "$owner/$repo"
-        synchronized(releaseListCache) {
-            releaseListCache[cacheKey]?.let { return it }
-        }
-        val url = URL(
-            "https://api.github.com/repos/$owner/$repo/releases?per_page=30"
+        val response = get(
+            "https://api.github.com/repos/$owner/$repo/releases?per_page=30",
+            TTL_RELEASES
         )
-        val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 15_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
-        try {
-            val code = conn.responseCode
-            if (code == 404) throw LocalizedException(R.string.error_no_release)
-            if (code == 403 || code == 429) {
-                throw LocalizedException(R.string.error_rate_limit)
-            }
-            if (code !in 200..299) {
-                throw LocalizedException(R.string.error_github_http, code)
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val array = org.json.JSONArray(body)
-            val options = mutableListOf<ReleaseOption>()
-            for (i in 0 until array.length()) {
-                val json = array.getJSONObject(i)
-                if (json.optBoolean("draft", false)) continue
-                val assets = json.optJSONArray("assets")
-                val apk = assets?.let { pickApk(it) }
-                options.add(
-                    ReleaseOption(
-                        tag = json.optString("tag_name"),
-                        name = json.optString("name"),
-                        publishedAt = json.optString("published_at"),
-                        prerelease = json.optBoolean("prerelease", false),
-                        release = apk?.let {
-                            ReleaseInfo(
-                                tag = json.optString("tag_name"),
-                                name = json.optString("name"),
-                                publishedAt = json.optString("published_at"),
-                                notes = json.optString("body"),
-                                apkName = it.first,
-                                apkSizeBytes = it.second,
-                                downloadUrl = it.third
-                            )
-                        }
-                    )
+        if (response.status == 404 || response.body == null) {
+            throw LocalizedException(R.string.error_no_release)
+        }
+        val array = org.json.JSONArray(response.body)
+        val options = mutableListOf<ReleaseOption>()
+        for (i in 0 until array.length()) {
+            val json = array.getJSONObject(i)
+            if (json.optBoolean("draft", false)) continue
+            val assets = json.optJSONArray("assets")
+            val apk = assets?.let { pickApk(it) }
+            options.add(
+                ReleaseOption(
+                    tag = json.optString("tag_name"),
+                    name = json.optString("name"),
+                    publishedAt = json.optString("published_at"),
+                    prerelease = json.optBoolean("prerelease", false),
+                    release = apk?.let {
+                        ReleaseInfo(
+                            tag = json.optString("tag_name"),
+                            name = json.optString("name"),
+                            publishedAt = json.optString("published_at"),
+                            notes = json.optString("body"),
+                            apkName = it.first,
+                            apkSizeBytes = it.second,
+                            downloadUrl = it.third,
+                            stale = response.stale
+                        )
+                    }
                 )
-            }
-            synchronized(releaseListCache) {
-                releaseListCache[cacheKey] = options
-            }
-            return options
-        } finally {
-            conn.disconnect()
+            )
         }
+        return options
     }
-
-    private fun getJson(url: String): String? {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 15_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
-        return try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                null
-            }
-        } catch (e: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    // Small in-memory caches so reopening a detail page is instant and
-    // does not burn the unauthenticated API budget.
-    private val repoInfoCache = mutableMapOf<String, RepoInfo?>()
-    private val screenshotCache = mutableMapOf<String, List<String>>()
 
     /** Stars/forks/license/dates for the detail page. Null on failure. */
     fun fetchRepoInfo(owner: String, repo: String): RepoInfo? {
-        val key = "$owner/$repo"
-        synchronized(repoInfoCache) {
-            if (key in repoInfoCache) return repoInfoCache[key]
+        val response = try {
+            get("https://api.github.com/repos/$owner/$repo", TTL_REPO_INFO)
+        } catch (e: Exception) {
+            return null
         }
-        val body = getJson("https://api.github.com/repos/$owner/$repo")
-        val info = body?.let {
-            try {
-                val json = JSONObject(it)
-                RepoInfo(
-                    stars = json.optInt("stargazers_count"),
-                    forks = json.optInt("forks_count"),
-                    license = json.optJSONObject("license")
-                        ?.optString("spdx_id")?.takeIf { id -> id != "NOASSERTION" } ?: "",
-                    createdAt = json.optString("created_at").take(10),
-                    pushedAt = json.optString("pushed_at").take(10)
-                )
-            } catch (e: Exception) {
-                null
-            }
+        val body = response.body ?: return null
+        return try {
+            val json = JSONObject(body)
+            RepoInfo(
+                stars = json.optInt("stargazers_count"),
+                forks = json.optInt("forks_count"),
+                license = json.optJSONObject("license")
+                    ?.optString("spdx_id")?.takeIf { id -> id != "NOASSERTION" } ?: "",
+                createdAt = json.optString("created_at").take(10),
+                pushedAt = json.optString("pushed_at").take(10)
+            )
+        } catch (e: Exception) {
+            null
         }
-        synchronized(repoInfoCache) { repoInfoCache[key] = info }
-        return info
     }
 
     /**
@@ -204,23 +537,25 @@ object GitHubApi {
      * any. Tries the common layouts; returns an empty list when
      * there are none (the detail page then hides the section).
      * Every image in the folder is returned, in natural file-name
-     * order (1, 2, … 10), not just the first few.
+     * order (1, 2, … 10), not just the first few. Listings (and
+     * their 404s) are cached for a week.
      */
     fun fetchScreenshots(owner: String, repo: String): List<String> {
-        val key = "$owner/$repo"
-        synchronized(screenshotCache) {
-            screenshotCache[key]?.let { return it }
-        }
         val dirs = listOf(
             "fastlane/metadata/android/en-US/images/phoneScreenshots",
             "fastlane/metadata/en-US/images/phoneScreenshots",
             "metadata/en-US/images/phoneScreenshots"
         )
-        var result: List<String> = emptyList()
         for (dir in dirs) {
-            val body = getJson(
-                "https://api.github.com/repos/$owner/$repo/contents/$dir"
-            ) ?: continue
+            val response = try {
+                get(
+                    "https://api.github.com/repos/$owner/$repo/contents/$dir",
+                    TTL_SCREENSHOTS
+                )
+            } catch (e: Exception) {
+                continue
+            }
+            val body = response.body ?: continue
             try {
                 val array = org.json.JSONArray(body)
                 val named = mutableListOf<Pair<String, String>>()
@@ -237,18 +572,16 @@ object GitHubApi {
                     }
                 }
                 if (named.isNotEmpty()) {
-                    result = named
+                    return named
                         .sortedWith(compareBy(naturalOrder) { it.first })
                         .map { it.second }
                         .distinct()
-                    break
                 }
             } catch (e: Exception) {
                 // Try the next layout.
             }
         }
-        synchronized(screenshotCache) { screenshotCache[key] = result }
-        return result
+        return emptyList()
     }
 
     /**
@@ -291,9 +624,9 @@ object GitHubApi {
      * untagged apps still show up. Later pages reuse the query that
      * worked ([effectiveQuery] from the previous page).
      *
-     * The unauthenticated search limit is 10 requests/minute; hitting
-     * it throws a [LocalizedException] with a readable message.
-     * Network: call on IO.
+     * The unauthenticated search limit is 10 requests/minute (30
+     * with a token); results are cached for a few minutes so
+     * retyping the same query is free. Network: call on IO.
      */
     fun searchRepos(
         query: String,
@@ -314,55 +647,42 @@ object GitHubApi {
 
     private fun runSearch(effectiveQuery: String, page: Int): GitHubSearchPage {
         val encoded = URLEncoder.encode(effectiveQuery, "UTF-8")
-        val url = URL(
+        val response = get(
             "https://api.github.com/search/repositories" +
-                "?q=$encoded&sort=stars&order=desc&per_page=30&page=$page"
+                "?q=$encoded&sort=stars&order=desc&per_page=30&page=$page",
+            TTL_SEARCH,
+            search = true
         )
-        val conn = url.openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 15_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
-        try {
-            val code = conn.responseCode
-            if (code == 403 || code == 429) {
-                throw LocalizedException(R.string.error_search_rate_limit)
-            }
-            if (code !in 200..299) {
-                throw LocalizedException(R.string.error_github_http, code)
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val items = json.optJSONArray("items")
-            val results = mutableListOf<GitHubRepoResult>()
-            if (items != null) {
-                for (i in 0 until items.length()) {
-                    val item = items.getJSONObject(i)
-                    if (item.optBoolean("archived", false)) continue
-                    val ownerObj = item.optJSONObject("owner") ?: continue
-                    val owner = ownerObj.optString("login")
-                    val repo = item.optString("name")
-                    if (owner.isBlank() || repo.isBlank()) continue
-                    results.add(
-                        GitHubRepoResult(
-                            owner = owner,
-                            repo = repo,
-                            description = item.optString("description"),
-                            stars = item.optInt("stargazers_count"),
-                            language = item.optString("language"),
-                            avatarUrl = ownerObj.optString("avatar_url")
-                        )
+        val body = response.body
+            ?: throw LocalizedException(R.string.error_search_rate_limit)
+        val json = JSONObject(body)
+        val items = json.optJSONArray("items")
+        val results = mutableListOf<GitHubRepoResult>()
+        if (items != null) {
+            for (i in 0 until items.length()) {
+                val item = items.getJSONObject(i)
+                if (item.optBoolean("archived", false)) continue
+                val ownerObj = item.optJSONObject("owner") ?: continue
+                val owner = ownerObj.optString("login")
+                val repo = item.optString("name")
+                if (owner.isBlank() || repo.isBlank()) continue
+                results.add(
+                    GitHubRepoResult(
+                        owner = owner,
+                        repo = repo,
+                        description = item.optString("description"),
+                        stars = item.optInt("stargazers_count"),
+                        language = item.optString("language"),
+                        avatarUrl = ownerObj.optString("avatar_url")
                     )
-                }
+                )
             }
-            return GitHubSearchPage(
-                results = results,
-                totalCount = json.optInt("total_count"),
-                effectiveQuery = effectiveQuery,
-                page = page
-            )
-        } finally {
-            conn.disconnect()
         }
+        return GitHubSearchPage(
+            results = results,
+            totalCount = json.optInt("total_count"),
+            effectiveQuery = effectiveQuery,
+            page = page
+        )
     }
 }

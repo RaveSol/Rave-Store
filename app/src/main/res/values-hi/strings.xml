@@ -240,4 +240,29 @@
     <string name="settings_animated_bg">एनिमेटेड पृष्ठभूमि</string>
     <string name="settings_animated_bg_desc">काली पृष्ठभूमि पर धीरे-धीरे तैरते बिंदु</string>
     <string name="version_selected_msg">संस्करण %1$s चुना गया</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">टोकन और अनुरोध सीमा</string>
+    <string name="github_token_title">GitHub टोकन (वैकल्पिक)</string>
+    <string name="github_token_desc">टोकन के बिना GitHub प्रति घंटे 60 अनुरोध देता है। आपके अपने टोकन से यह 5000 प्रति घंटा हो जाता है, इसलिए अपडेट जाँच और ऐप पेज लगभग कभी सीमा तक नहीं पहुँचते। टोकन केवल इस डिवाइस पर रहता है, निर्यात में कभी शामिल नहीं होता और केवल GitHub को भेजा जाता है।</string>
+    <string name="github_token_how">github.com/settings/tokens पर एक बनाएँ। सार्वजनिक रिपॉज़िटरी तक केवल-पढ़ने की पहुँच काफी है: क्लासिक टोकन में केवल "public_repo" चुनें, fine-grained टोकन में सार्वजनिक रिपॉज़िटरी (केवल पढ़ना) अनुमति दें।</string>
+    <string name="github_open_token_page">टोकन पेज खोलें</string>
+    <string name="github_token_active">इस डिवाइस पर एक टोकन सहेजा गया है।</string>
+    <string name="github_token_hint">अपना टोकन यहाँ चिपकाएँ</string>
+    <string name="github_token_save">टोकन सहेजें</string>
+    <string name="github_token_remove">टोकन हटाएँ</string>
+    <string name="github_token_saved_msg">टोकन सहेजा गया। अनुरोध सीमा बढ़ गई।</string>
+    <string name="github_token_removed_msg">टोकन हटाया गया।</string>
+    <string name="github_token_invalid">GitHub ने यह टोकन अस्वीकार कर दिया। जाँचकर फिर कोशिश करें।</string>
+    <string name="github_budget_title">अनुरोध बजट</string>
+    <string name="github_rate_remaining">शेष अनुरोध: %2$d में से %1$d · रीसेट %3$s पर</string>
+    <string name="github_rate_unknown">सीमा की जानकारी अगले GitHub अनुरोध के बाद दिखेगी।</string>
+    <string name="error_rate_limit_at">GitHub अनुरोध सीमा पूरी हो गई। रीसेट %1$s पर होगा।</string>
+    <string name="error_search_rate_limit_at">GitHub खोज सीमा पूरी हो गई। रीसेट %1$s पर होगा।</string>
+    <string name="error_network">कनेक्शन नहीं है। इंटरनेट जाँचकर फिर कोशिश करें।</string>
+    <string name="cached_data_note">सहेजा गया डेटा दिखाया जा रहा है। GitHub सीमा %1$s पर रीसेट होगी।</string>
+    <string name="cached_data_note_offline">सहेजा गया डेटा दिखाया जा रहा है (ऑफ़लाइन)।</string>
+    <plurals name="check_waiting_count">
+        <item quantity="one">%1$d ऐप %2$s के बाद फिर जाँचा जाएगा (GitHub सीमा)।</item>
+        <item quantity="other">%1$d ऐप %2$s के बाद फिर जाँचे जाएँगे (GitHub सीमा)।</item>
+    </plurals>
 </resources>

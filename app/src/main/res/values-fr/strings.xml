@@ -240,4 +240,29 @@
     <string name="settings_animated_bg">Arrière-plan animé</string>
     <string name="settings_animated_bg_desc">Points qui dérivent lentement sur fond noir</string>
     <string name="version_selected_msg">Version %1$s sélectionnée</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">Jeton et limite de requêtes</string>
+    <string name="github_token_title">Jeton GitHub (facultatif)</string>
+    <string name="github_token_desc">Sans jeton, GitHub autorise 60 requêtes par heure. Avec votre propre jeton, c\'est 5000 par heure : les vérifications de mises à jour et les pages d\'applications n\'atteignent presque jamais la limite. Le jeton est conservé uniquement sur cet appareil, n\'est jamais inclus dans les exports et n\'est envoyé qu\'à GitHub.</string>
+    <string name="github_token_how">Créez-en un sur github.com/settings/tokens. Un accès en lecture seule aux dépôts publics suffit : pour un jeton classique, cochez uniquement "public_repo" ; pour un jeton fin, autorisez les dépôts publics (lecture seule).</string>
+    <string name="github_open_token_page">Ouvrir la page des jetons</string>
+    <string name="github_token_active">Un jeton est enregistré sur cet appareil.</string>
+    <string name="github_token_hint">Collez votre jeton ici</string>
+    <string name="github_token_save">Enregistrer le jeton</string>
+    <string name="github_token_remove">Supprimer le jeton</string>
+    <string name="github_token_saved_msg">Jeton enregistré. Limite de requêtes relevée.</string>
+    <string name="github_token_removed_msg">Jeton supprimé.</string>
+    <string name="github_token_invalid">GitHub a refusé ce jeton. Vérifiez-le et réessayez.</string>
+    <string name="github_budget_title">Budget de requêtes</string>
+    <string name="github_rate_remaining">Requêtes restantes : %1$d sur %2$d · réinitialisation à %3$s</string>
+    <string name="github_rate_unknown">Les infos de limite apparaîtront après la prochaine requête GitHub.</string>
+    <string name="error_rate_limit_at">Limite de requêtes GitHub atteinte. Réinitialisation à %1$s.</string>
+    <string name="error_search_rate_limit_at">Limite de recherche GitHub atteinte. Réinitialisation à %1$s.</string>
+    <string name="error_network">Pas de connexion. Vérifiez votre internet et réessayez.</string>
+    <string name="cached_data_note">Données enregistrées affichées. Limite GitHub réinitialisée à %1$s.</string>
+    <string name="cached_data_note_offline">Données enregistrées affichées (hors ligne).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="one">%1$d application sera revérifiée après %2$s (limite GitHub).</item>
+        <item quantity="other">%1$d applications seront revérifiées après %2$s (limite GitHub).</item>
+    </plurals>
 </resources>

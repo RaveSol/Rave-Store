@@ -240,4 +240,29 @@
     <string name="settings_animated_bg">Animierter Hintergrund</string>
     <string name="settings_animated_bg_desc">Langsam driftende Punkte auf schwarzem Hintergrund</string>
     <string name="version_selected_msg">Version %1$s ausgewählt</string>
+    <string name="settings_github">GitHub</string>
+    <string name="settings_github_sub">Token und Anfrage-Limit</string>
+    <string name="github_token_title">GitHub-Token (optional)</string>
+    <string name="github_token_desc">Ohne Token erlaubt GitHub 60 Anfragen pro Stunde. Mit deinem eigenen Token sind es 5000 pro Stunde, sodass Update-Prüfungen und App-Seiten fast nie ans Limit stoßen. Das Token wird nur auf diesem Gerät gespeichert, nie in Exporte aufgenommen und nur an GitHub gesendet.</string>
+    <string name="github_token_how">Erstelle eines unter github.com/settings/tokens. Nur-Lese-Zugriff auf öffentliche Repositories reicht: bei einem klassischen Token nur "public_repo" ankreuzen, bei einem feingranularen Token öffentliche Repositories (nur Lesen) erlauben.</string>
+    <string name="github_open_token_page">Token-Seite öffnen</string>
+    <string name="github_token_active">Auf diesem Gerät ist ein Token gespeichert.</string>
+    <string name="github_token_hint">Token hier einfügen</string>
+    <string name="github_token_save">Token speichern</string>
+    <string name="github_token_remove">Token entfernen</string>
+    <string name="github_token_saved_msg">Token gespeichert. Anfrage-Limit erhöht.</string>
+    <string name="github_token_removed_msg">Token entfernt.</string>
+    <string name="github_token_invalid">GitHub hat dieses Token abgelehnt. Prüfe es und versuche es erneut.</string>
+    <string name="github_budget_title">Anfrage-Budget</string>
+    <string name="github_rate_remaining">Verbleibende Anfragen: %1$d von %2$d · Reset um %3$s</string>
+    <string name="github_rate_unknown">Die Limit-Info erscheint nach der nächsten GitHub-Anfrage.</string>
+    <string name="error_rate_limit_at">GitHub-Anfrage-Limit erreicht. Reset um %1$s.</string>
+    <string name="error_search_rate_limit_at">GitHub-Such-Limit erreicht. Reset um %1$s.</string>
+    <string name="error_network">Keine Verbindung. Prüfe dein Internet und versuche es erneut.</string>
+    <string name="cached_data_note">Gespeicherte Daten werden gezeigt. GitHub-Limit-Reset um %1$s.</string>
+    <string name="cached_data_note_offline">Gespeicherte Daten werden gezeigt (offline).</string>
+    <plurals name="check_waiting_count">
+        <item quantity="one">%1$d App wird nach %2$s erneut geprüft (GitHub-Limit).</item>
+        <item quantity="other">%1$d Apps werden nach %2$s erneut geprüft (GitHub-Limit).</item>
+    </plurals>
 </resources>
