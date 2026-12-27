@@ -6,16 +6,20 @@ keeping them up to date by hand gets old fast. Rave Store keeps a
 catalog of such apps in one place: you can browse them, install them,
 and see when a new version comes out.
 
-It is still early (v0.6), so expect rough edges.
+It is still early (v0.7), so expect rough edges.
 
 ## What it does
 
-- A built-in catalog of GitHub apps with icons, categories and short
-  descriptions. The catalog ships with the app, so browsing and
-  searching work offline.
+- A built-in catalog of 86 GitHub apps with icons, categories and
+  short descriptions. The catalog ships with the app, so browsing
+  and searching work offline.
 - App pages with the latest version, APK size, release date and the
-  release notes, fetched from the GitHub API, plus screenshots and
+  release notes, fetched from the GitHub API, plus every screenshot
+  from the repo (tap one for a full-screen swipeable gallery) and
   repo facts (stars, forks, license) when the repo provides them.
+- A version picker on every app page: install an older release or a
+  pre-release instead of only the latest. Versions without an APK
+  are shown as unavailable.
 - One-tap install. Downloads run in the background with a progress
   notification, so you can leave the page while an APK downloads. When
   it finishes, a popup offers to install it. Android still asks you to
@@ -23,14 +27,18 @@ It is still early (v0.6), so expect rough edges.
 - Update checks for the catalog apps you have installed, with an
   "update all" button that queues the downloads. How often checks run
   (every startup, once a day, or manual only) is up to you.
-- Favorites, curated collections, and a downloads screen with the
-  live queue and your download history.
-- Search covers the catalog and GitHub itself: type a name and, under
-  the catalog results, matching Android repositories from the GitHub
-  search API appear with their star counts. Any of them can be opened,
-  installed, favorited and tracked like a catalog app. Category
-  filters, sorting, and installed/updates-only filters apply to the
-  catalog results.
+- Favorites get their own page (heart shortcut on Discover), plus
+  curated collections and a downloads screen with the live queue and
+  your download history.
+- Search sits at the top of Discover and covers the catalog and
+  GitHub itself: type a name and matching Android repositories from
+  the GitHub search API appear under the catalog matches, with their
+  star counts. Any of them can be opened, installed, favorited and
+  tracked like a catalog app. Category filters, sorting, and
+  installed/updates-only filters apply to the catalog results.
+- AMOLED pure-black dark theme with a slow drifting-dot background,
+  and soft UI sounds for taps, tab switches, scrolling, favorites
+  and finished downloads. Both can be turned off in Settings.
 - Export and import your added repos and favorites as JSON, so moving
   to a new phone does not mean starting over.
 - Add any GitHub repo by link if it publishes an APK in its releases
@@ -111,7 +119,9 @@ and no account; everything happens on the phone.
 - Update detection compares the release tag (for example `v1.2.3`) with
   the installed version name. If a project tags releases differently
   from its version name, you may see a false "update available".
-- Only the latest release is considered; pre-releases are ignored.
+- Update checks compare against the latest stable release; older
+  versions and pre-releases can be installed from the version
+  picker on the app page.
 - Search results from GitHub have no known package name, so the app
   cannot tell whether they are already installed or have updates
   until they are added to the catalog.

@@ -223,4 +223,21 @@
     <string name="error_search_rate_limit">GitHub-Suchlimit erreicht. Warte eine Minute und versuche es erneut.</string>
     <string name="track_repo">Dieses Repository verfolgen</string>
     <string name="no_installable_apk">Kein installierbares APK in der neuesten Version dieses Repositorys gefunden.</string>
+    <string name="category_games">Spiele</string>
+    <string name="version_select">Version wählen</string>
+    <string name="version_select_subtitle">Wähle die Version, die du installieren möchtest</string>
+    <string name="stable_label">Stabil</string>
+    <string name="prerelease_label">Vorabversion</string>
+    <string name="no_apk_in_release">Kein APK in dieser Version</string>
+    <string name="releases_loading">Versionen werden geladen…</string>
+    <string name="favorite_added_msg">%1$s zu Favoriten hinzugefügt</string>
+    <string name="favorite_removed_msg">%1$s aus Favoriten entfernt</string>
+    <string name="track_done_msg">%1$s wird jetzt verfolgt</string>
+    <string name="favorites_empty_title">Noch keine Favoriten</string>
+    <string name="favorites_empty_desc">Tippe bei einer App auf das Herz, um sie hier zu speichern.</string>
+    <string name="settings_sound">Soundeffekte</string>
+    <string name="settings_sound_desc">Leise Klänge beim Tippen, Wechseln und Scrollen</string>
+    <string name="settings_animated_bg">Animierter Hintergrund</string>
+    <string name="settings_animated_bg_desc">Langsam driftende Punkte auf schwarzem Hintergrund</string>
+    <string name="version_selected_msg">Version %1$s ausgewählt</string>
 </resources>

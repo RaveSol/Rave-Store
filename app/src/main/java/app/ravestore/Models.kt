@@ -40,6 +40,18 @@ data class ReleaseInfo(
     val downloadUrl: String
 )
 
+/**
+ * One entry in the version picker. [release] is null when that
+ * version has no installable APK asset, so it cannot be picked.
+ */
+data class ReleaseOption(
+    val tag: String,
+    val name: String,
+    val publishedAt: String,
+    val prerelease: Boolean,
+    val release: ReleaseInfo?
+)
+
 /** Public repo facts shown on the detail page. */
 data class RepoInfo(
     val stars: Int,

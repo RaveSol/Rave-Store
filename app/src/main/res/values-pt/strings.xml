@@ -223,4 +223,21 @@
     <string name="error_search_rate_limit">Limite de pesquisa do GitHub atingido. Aguarde um minuto e tente novamente.</string>
     <string name="track_repo">Seguir este repositório</string>
     <string name="no_installable_apk">Nenhum APK instalável encontrado na versão mais recente deste repositório.</string>
+    <string name="category_games">Jogos</string>
+    <string name="version_select">Escolher versão</string>
+    <string name="version_select_subtitle">Escolha a versão que quer instalar</string>
+    <string name="stable_label">Estável</string>
+    <string name="prerelease_label">Pré-lançamento</string>
+    <string name="no_apk_in_release">Sem APK nesta versão</string>
+    <string name="releases_loading">Carregando versões…</string>
+    <string name="favorite_added_msg">%1$s adicionado aos favoritos</string>
+    <string name="favorite_removed_msg">%1$s removido dos favoritos</string>
+    <string name="track_done_msg">%1$s agora é acompanhado</string>
+    <string name="favorites_empty_title">Ainda sem favoritos</string>
+    <string name="favorites_empty_desc">Toque no coração de um app para salvá-lo aqui e não perdê-lo.</string>
+    <string name="settings_sound">Efeitos sonoros</string>
+    <string name="settings_sound_desc">Sons suaves para toques, abas e rolagem</string>
+    <string name="settings_animated_bg">Fundo animado</string>
+    <string name="settings_animated_bg_desc">Pontos deslizando devagar no fundo preto</string>
+    <string name="version_selected_msg">Versão %1$s selecionada</string>
 </resources>

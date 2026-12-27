@@ -13,6 +13,24 @@ import java.net.URLEncoder
  */
 object GitHubApi {
 
+    /** Natural file-name order: "2.png" before "10.png". */
+    private val naturalOrder = Comparator<String> { a, b ->
+        val chunksA = Regex("\\d+|\\D+").findAll(a.lowercase()).map { it.value }.toList()
+        val chunksB = Regex("\\d+|\\D+").findAll(b.lowercase()).map { it.value }.toList()
+        var result = 0
+        for (i in 0 until minOf(chunksA.size, chunksB.size)) {
+            val x = chunksA[i]
+            val y = chunksB[i]
+            result = if (x.first().isDigit() && y.first().isDigit()) {
+                x.toLong().compareTo(y.toLong())
+            } else {
+                x.compareTo(y)
+            }
+            if (result != 0) break
+        }
+        if (result != 0) result else chunksA.size.compareTo(chunksB.size)
+    }
+
     // Latest-release cache: reopening a detail page (or the update
     // check having just run) does not hit the network again.
     private val releaseCache = mutableMapOf<String, ReleaseInfo>()
@@ -36,7 +54,7 @@ object GitHubApi {
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.6.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
         try {
             val code = conn.responseCode
             if (code == 404) throw LocalizedException(R.string.error_no_release)
@@ -64,12 +82,79 @@ object GitHubApi {
         }
     }
 
+    // Release-list cache for the version picker, per repo.
+    private val releaseListCache = mutableMapOf<String, List<ReleaseOption>>()
+
+    /**
+     * Recent releases for the version picker, newest first. Versions
+     * without an installable APK are included with a null release so
+     * the picker can show them as unavailable. Network: call on IO.
+     */
+    fun fetchReleases(owner: String, repo: String): List<ReleaseOption> {
+        val cacheKey = "$owner/$repo"
+        synchronized(releaseListCache) {
+            releaseListCache[cacheKey]?.let { return it }
+        }
+        val url = URL(
+            "https://api.github.com/repos/$owner/$repo/releases?per_page=30"
+        )
+        val conn = url.openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
+        try {
+            val code = conn.responseCode
+            if (code == 404) throw LocalizedException(R.string.error_no_release)
+            if (code == 403 || code == 429) {
+                throw LocalizedException(R.string.error_rate_limit)
+            }
+            if (code !in 200..299) {
+                throw LocalizedException(R.string.error_github_http, code)
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val array = org.json.JSONArray(body)
+            val options = mutableListOf<ReleaseOption>()
+            for (i in 0 until array.length()) {
+                val json = array.getJSONObject(i)
+                if (json.optBoolean("draft", false)) continue
+                val assets = json.optJSONArray("assets")
+                val apk = assets?.let { pickApk(it) }
+                options.add(
+                    ReleaseOption(
+                        tag = json.optString("tag_name"),
+                        name = json.optString("name"),
+                        publishedAt = json.optString("published_at"),
+                        prerelease = json.optBoolean("prerelease", false),
+                        release = apk?.let {
+                            ReleaseInfo(
+                                tag = json.optString("tag_name"),
+                                name = json.optString("name"),
+                                publishedAt = json.optString("published_at"),
+                                notes = json.optString("body"),
+                                apkName = it.first,
+                                apkSizeBytes = it.second,
+                                downloadUrl = it.third
+                            )
+                        }
+                    )
+                )
+            }
+            synchronized(releaseListCache) {
+                releaseListCache[cacheKey] = options
+            }
+            return options
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun getJson(url: String): String? {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.6.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -115,9 +200,11 @@ object GitHubApi {
     }
 
     /**
-     * Phone screenshots from the repo's fastlane metadata, if any.
-     * Tries the common layouts; returns an empty list when there are
-     * none (the detail page then hides the section).
+     * All phone screenshots from the repo's fastlane metadata, if
+     * any. Tries the common layouts; returns an empty list when
+     * there are none (the detail page then hides the section).
+     * Every image in the folder is returned, in natural file-name
+     * order (1, 2, … 10), not just the first few.
      */
     fun fetchScreenshots(owner: String, repo: String): List<String> {
         val key = "$owner/$repo"
@@ -136,19 +223,24 @@ object GitHubApi {
             ) ?: continue
             try {
                 val array = org.json.JSONArray(body)
-                val urls = mutableListOf<String>()
+                val named = mutableListOf<Pair<String, String>>()
                 for (i in 0 until array.length()) {
                     val item = array.getJSONObject(i)
-                    val name = item.optString("name").lowercase()
-                    if (name.endsWith(".png") || name.endsWith(".jpg") ||
-                        name.endsWith(".jpeg") || name.endsWith(".webp")
+                    val name = item.optString("name")
+                    val lower = name.lowercase()
+                    if (lower.endsWith(".png") || lower.endsWith(".jpg") ||
+                        lower.endsWith(".jpeg") || lower.endsWith(".webp")
                     ) {
                         item.optString("download_url")
-                            .takeIf { it.isNotBlank() }?.let { urls.add(it) }
+                            .takeIf { it.isNotBlank() }
+                            ?.let { named.add(name to it) }
                     }
                 }
-                if (urls.isNotEmpty()) {
-                    result = urls.sorted().take(10)
+                if (named.isNotEmpty()) {
+                    result = named
+                        .sortedWith(compareBy(naturalOrder) { it.first })
+                        .map { it.second }
+                        .distinct()
                     break
                 }
             } catch (e: Exception) {
@@ -230,7 +322,7 @@ object GitHubApi {
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.6.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.7.0 (Android)")
         try {
             val code = conn.responseCode
             if (code == 403 || code == 429) {

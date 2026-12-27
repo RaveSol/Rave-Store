@@ -32,7 +32,11 @@ data class UserSettings(
     val favorites: Set<String> = emptySet(),
     val updateFrequency: UpdateFrequency = UpdateFrequency.STARTUP,
     /** Epoch millis of the last automatic update check; 0 = never. */
-    val lastUpdateCheckAt: Long = 0L
+    val lastUpdateCheckAt: Long = 0L,
+    /** Soft UI sound effects (tap, tab, scroll, favorite, done). */
+    val soundEnabled: Boolean = true,
+    /** Slowly drifting dot field behind the dark theme. */
+    val animatedBackground: Boolean = true
 )
 
 /** How often installed apps are checked for updates automatically. */
@@ -54,6 +58,8 @@ object SettingsStore {
     private const val KEY_FAVORITES = "favorites"
     private const val KEY_UPDATE_FREQUENCY = "update_frequency"
     private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
+    private const val KEY_SOUND = "sound_enabled"
+    private const val KEY_ANIMATED_BG = "animated_background"
 
     fun load(context: Context): UserSettings {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -82,7 +88,9 @@ object SettingsStore {
             } catch (e: IllegalArgumentException) {
                 UpdateFrequency.STARTUP
             },
-            lastUpdateCheckAt = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+            lastUpdateCheckAt = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L),
+            soundEnabled = prefs.getBoolean(KEY_SOUND, true),
+            animatedBackground = prefs.getBoolean(KEY_ANIMATED_BG, true)
         )
     }
 
@@ -110,6 +118,8 @@ object SettingsStore {
             .putStringSet(KEY_FAVORITES, settings.favorites)
             .putString(KEY_UPDATE_FREQUENCY, settings.updateFrequency.name)
             .putLong(KEY_LAST_UPDATE_CHECK, settings.lastUpdateCheckAt)
+            .putBoolean(KEY_SOUND, settings.soundEnabled)
+            .putBoolean(KEY_ANIMATED_BG, settings.animatedBackground)
             .apply()
     }
 }

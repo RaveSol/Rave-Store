@@ -233,4 +233,21 @@
     <string name="error_search_rate_limit">Достигнут лимит поиска GitHub. Подождите минуту и попробуйте снова.</string>
     <string name="track_repo">Отслеживать этот репозиторий</string>
     <string name="no_installable_apk">В последнем выпуске этого репозитория не найдено устанавливаемого APK.</string>
+    <string name="category_games">Игры</string>
+    <string name="version_select">Выбрать версию</string>
+    <string name="version_select_subtitle">Выберите версию для установки</string>
+    <string name="stable_label">Стабильная</string>
+    <string name="prerelease_label">Предварительная</string>
+    <string name="no_apk_in_release">В этой версии нет APK</string>
+    <string name="releases_loading">Загрузка версий…</string>
+    <string name="favorite_added_msg">%1$s добавлено в избранное</string>
+    <string name="favorite_removed_msg">%1$s удалено из избранного</string>
+    <string name="track_done_msg">%1$s теперь отслеживается</string>
+    <string name="favorites_empty_title">Пока нет избранного</string>
+    <string name="favorites_empty_desc">Нажмите сердечко у приложения, чтобы сохранить его здесь.</string>
+    <string name="settings_sound">Звуковые эффекты</string>
+    <string name="settings_sound_desc">Тихие звуки касаний, вкладок и прокрутки</string>
+    <string name="settings_animated_bg">Анимированный фон</string>
+    <string name="settings_animated_bg_desc">Медленно дрейфующие точки на чёрном фоне</string>
+    <string name="version_selected_msg">Выбрана версия %1$s</string>
 </resources>

@@ -218,4 +218,21 @@
     <string name="error_search_rate_limit">Batas pencarian GitHub tercapai. Tunggu semenit lalu coba lagi.</string>
     <string name="track_repo">Ikuti repo ini</string>
     <string name="no_installable_apk">Tidak ditemukan APK yang dapat diinstal di rilis terbaru repo ini.</string>
+    <string name="category_games">Game</string>
+    <string name="version_select">Pilih versi</string>
+    <string name="version_select_subtitle">Pilih versi yang ingin dipasang</string>
+    <string name="stable_label">Stabil</string>
+    <string name="prerelease_label">Pra-rilis</string>
+    <string name="no_apk_in_release">Tidak ada APK di versi ini</string>
+    <string name="releases_loading">Memuat versi…</string>
+    <string name="favorite_added_msg">%1$s ditambahkan ke favorit</string>
+    <string name="favorite_removed_msg">%1$s dihapus dari favorit</string>
+    <string name="track_done_msg">%1$s sekarang dilacak</string>
+    <string name="favorites_empty_title">Belum ada favorit</string>
+    <string name="favorites_empty_desc">Ketuk hati pada aplikasi untuk menyimpannya di sini agar tidak hilang.</string>
+    <string name="settings_sound">Efek suara</string>
+    <string name="settings_sound_desc">Suara lembut untuk ketukan, tab, dan guliran</string>
+    <string name="settings_animated_bg">Latar animasi</string>
+    <string name="settings_animated_bg_desc">Titik-titik melayang perlahan di latar hitam</string>
+    <string name="version_selected_msg">Versi %1$s dipilih</string>
 </resources>

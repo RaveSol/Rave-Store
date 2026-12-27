@@ -1,6 +1,29 @@
 package app.ravestore
 
 import android.Manifest
+import kotlin.random.Random
+import kotlin.math.sin
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.History
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.Canvas
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -171,9 +194,9 @@ import java.io.File
 import java.util.Locale
 
 /*
- * Rave identity: graphite grey layered on black, thin borders and
- * tone differences instead of shadows; selectable accent color
- * (neutral grey by default).
+ * Rave identity: AMOLED pure black with very dark grey surfaces,
+ * thin borders and tone differences instead of shadows; selectable
+ * accent color (neutral grey by default).
  */
 private val RaveBadgeGreen = Color(0xFF9BE15D)
 
@@ -187,13 +210,14 @@ private fun raveColorScheme(settings: UserSettings): ColorScheme {
             onSecondary = accent.onColor,
             tertiary = RaveBadgeGreen,
             onTertiary = Color(0xFF1E3305),
-            background = Color(0xFF0B0C0E),
+            // AMOLED: pure black background, surfaces barely lifted
+            background = Color.Black,
             onBackground = Color(0xFFF2F3F5),
-            surface = Color(0xFF16181C),
+            surface = Color(0xFF0D0E10),
             onSurface = Color(0xFFF2F3F5),
-            surfaceVariant = Color(0xFF21242A),
+            surfaceVariant = Color(0xFF17191D),
             onSurfaceVariant = Color(0xFFB0B5BF),
-            outline = Color(0xFF31353E)
+            outline = Color(0xFF26292F)
         )
     } else {
         lightColorScheme(
@@ -240,6 +264,75 @@ private fun Modifier.pressScale(interactionSource: MutableInteractionSource): Mo
     }
 }
 
+/**
+ * Original animated background: tiny dots drifting slowly upward on
+ * pure black, gently twinkling. Drawn on a Canvas at ~20 fps with a
+ * fixed set of dots, so it costs almost nothing; can be turned off
+ * in Settings.
+ */
+@Composable
+private fun DotFieldBackground(accent: Color) {
+    val dots = remember {
+        val random = Random(20261227)
+        List(90) {
+            Dot(
+                x = random.nextFloat(),
+                y = random.nextFloat(),
+                radius = 1.2f + random.nextFloat() * 2.2f,
+                speed = 0.004f + random.nextFloat() * 0.010f,
+                phase = random.nextFloat() * 6.283f,
+                accentDot = random.nextFloat() < 0.18f
+            )
+        }
+    }
+    var time by remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var last = System.currentTimeMillis()
+        while (true) {
+            delay(50)
+            val now = System.currentTimeMillis()
+            time += (now - last) / 1000f
+            last = now
+        }
+    }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val t = time
+        dots.forEach { dot ->
+            val y = ((dot.y - t * dot.speed) % 1f + 1f) % 1f
+            val twinkle = 0.35f + 0.65f * (0.5f + 0.5f * sin(t * 0.9f + dot.phase))
+            drawCircle(
+                color = (if (dot.accentDot) accent else Color.White)
+                    .copy(alpha = 0.28f * twinkle),
+                radius = dot.radius,
+                center = Offset(dot.x * size.width, y * size.height)
+            )
+        }
+    }
+}
+
+private data class Dot(
+    val x: Float,
+    val y: Float,
+    val radius: Float,
+    val speed: Float,
+    val phase: Float,
+    val accentDot: Boolean
+)
+
+/** Quiet scroll tick whenever a new row scrolls into view. */
+@Composable
+private fun ScrollTickEffect(state: LazyListState) {
+    LaunchedEffect(state) {
+        var lastIndex = state.firstVisibleItemIndex
+        snapshotFlow { state.firstVisibleItemIndex }.collect { index ->
+            if (index != lastIndex) {
+                lastIndex = index
+                UiSounds.scrollTick()
+            }
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
 
     // Apply the chosen UI language to every resource lookup.
@@ -249,9 +342,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiSounds.init(applicationContext)
         setContent {
             val context = LocalContext.current
             var settings by remember { mutableStateOf(SettingsStore.load(context)) }
+            LaunchedEffect(settings.soundEnabled) {
+                UiSounds.enabled = settings.soundEnabled
+            }
             fun updateSettings(new: UserSettings) {
                 settings = new
                 SettingsStore.save(context, new)
@@ -268,6 +365,10 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                  Box(modifier = Modifier.fillMaxSize()) {
+                    if (settings.darkTheme && settings.animatedBackground) {
+                        DotFieldBackground(accent = settings.accent.color)
+                    }
                     AnimatedContent(
                         targetState = settings.onboardingDone,
                         transitionSpec = {
@@ -298,6 +399,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                  }
                 }
             }
         }
@@ -316,6 +418,7 @@ private sealed interface Route {
     data object AddRepo : Route
     data object Settings : Route
     data object Downloads : Route
+    data object Favorites : Route
     data class CollectionRoute(val collection: Collection) : Route
 }
 
@@ -332,7 +435,7 @@ private enum class Collection(
     ),
     MEDIA(
         R.string.collection_media, R.string.collection_media_desc,
-        Icons.Filled.Movie, setOf("Medya", "Haber")
+        Icons.Filled.Movie, setOf("Medya", "Haber", "Oyun")
     ),
     PRODUCTIVITY(
         R.string.collection_productivity, R.string.collection_productivity_desc,
@@ -358,6 +461,8 @@ private fun RaveStoreApp(
     var showAddRepo by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showDownloads by rememberSaveable { mutableStateOf(false) }
+    var showFavorites by rememberSaveable { mutableStateOf(false) }
+    var searchFocusSignal by remember { mutableStateOf(0) }
     var collectionName by rememberSaveable { mutableStateOf<String?>(null) }
     val collection = Collection.entries.firstOrNull { it.name == collectionName }
 
@@ -400,6 +505,8 @@ private fun RaveStoreApp(
         val app = detailApp ?: return
         CatalogStore.addCustom(context, app.copy(category = "Eklediklerim"))
         catalogVersion++
+        UiSounds.tap()
+        AppMessages.show(context.getString(R.string.track_done_msg, app.name))
     }
 
     fun toggleFavorite(app: CatalogApp) {
@@ -410,13 +517,25 @@ private fun RaveStoreApp(
             catalogVersion++
         }
         val favorites = settings.favorites
+        val adding = app.id !in favorites
         onSettingsChange(
             settings.copy(
-                favorites = if (app.id in favorites) {
-                    favorites - app.id
-                } else {
+                favorites = if (adding) {
                     favorites + app.id
+                } else {
+                    favorites - app.id
                 }
+            )
+        )
+        if (adding) UiSounds.favorite() else UiSounds.tap()
+        AppMessages.show(
+            context.getString(
+                if (adding) {
+                    R.string.favorite_added_msg
+                } else {
+                    R.string.favorite_removed_msg
+                },
+                app.name
             )
         )
     }
@@ -528,6 +647,7 @@ private fun RaveStoreApp(
         detailApp != null -> Route.Detail(detailApp)
         showAddRepo -> Route.AddRepo
         showDownloads -> Route.Downloads
+        showFavorites -> Route.Favorites
         collection != null -> Route.CollectionRoute(collection)
         showSettings -> Route.Settings
         else -> Route.TabRoute(tab)
@@ -538,6 +658,7 @@ private fun RaveStoreApp(
         showAddRepo = false
         showSettings = false
         showDownloads = false
+        showFavorites = false
         collectionName = null
     }
 
@@ -550,16 +671,42 @@ private fun RaveStoreApp(
     }
 
     BackHandler(enabled = route !is Route.TabRoute) {
-        // From a detail page opened inside a collection/downloads,
-        // back returns there instead of jumping to a tab.
-        if (detailApp != null && (collection != null || showDownloads)) {
+        // From a detail page opened inside a collection/downloads/
+        // favorites, back returns there instead of jumping to a tab.
+        if (detailApp != null &&
+            (collection != null || showDownloads || showFavorites)
+        ) {
             closeDetail()
         } else {
             closeSubScreens()
         }
     }
 
+    // Feedback popup ("Link copied", "Added to favorites"…) above
+    // the bottom bar.
+    val snackbarHostState = remember { SnackbarHostState() }
+    val appMessage by AppMessages.messages.collectAsState()
+    LaunchedEffect(appMessage) {
+        val message = appMessage ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarHostState.showSnackbar(message.text)
+        AppMessages.clear(message.id)
+    }
+
     Scaffold(
+        containerColor = Color.Transparent,
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(data.visuals.message)
+                }
+            }
+        },
         bottomBar = {
             Column {
                 // Download mini bar + finished popup, above the bottom bar
@@ -569,6 +716,7 @@ private fun RaveStoreApp(
                         NavigationBarItem(
                             selected = tab == t && route is Route.TabRoute,
                             onClick = {
+                                UiSounds.tab()
                                 closeSubScreens()
                                 goTab(t)
                             },
@@ -611,8 +759,11 @@ private fun RaveStoreApp(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(if (selected) 1f else 0f)
-                        .alpha(if (selected) 1f else 0f)
-                        .background(MaterialTheme.colorScheme.background)
+                        // Hidden while a sub-screen is open so the
+                        // animated background shows through it.
+                        .alpha(
+                            if (selected && route is Route.TabRoute) 1f else 0f
+                        )
                         .then(
                             if (selected) {
                                 Modifier
@@ -629,7 +780,11 @@ private fun RaveStoreApp(
                             installedIds = installedIds,
                             onOpen = { openDetail(it) },
                             onToggleFavorite = { toggleFavorite(it) },
-                            onSearchClick = { goTab(Tab.SEARCH) },
+                            onSearchClick = {
+                                searchFocusSignal++
+                                goTab(Tab.SEARCH)
+                            },
+                            onFavorites = { showFavorites = true },
                             onAddRepo = { showAddRepo = true },
                             onSettings = { showSettings = true },
                             onCategory = { category ->
@@ -642,6 +797,7 @@ private fun RaveStoreApp(
                         Tab.SEARCH -> SearchScreen(
                             apps = apps,
                             initialCategory = searchCategory,
+                            autoFocusSignal = searchFocusSignal,
                             favorites = settings.favorites,
                             installedIds = installedIds,
                             updateIds = updateIds,
@@ -680,7 +836,6 @@ private fun RaveStoreApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(2f)
-                    .background(MaterialTheme.colorScheme.background)
             ) {
                 when (val current = lastSubRoute) {
                     is Route.Detail -> DetailScreen(
@@ -694,6 +849,17 @@ private fun RaveStoreApp(
                     Route.Downloads -> DownloadsScreen(
                         onOpen = { openDetail(it) },
                         onBack = { showDownloads = false }
+                    )
+                    Route.Favorites -> FavoritesScreen(
+                        apps = apps.filter { it.id in settings.favorites },
+                        installedIds = installedIds,
+                        onOpen = { openDetail(it) },
+                        onToggleFavorite = { toggleFavorite(it) },
+                        onDiscover = {
+                            showFavorites = false
+                            goTab(Tab.DISCOVER)
+                        },
+                        onBack = { showFavorites = false }
                     )
                     is Route.CollectionRoute -> CollectionScreen(
                         collection = current.collection,
@@ -745,6 +911,18 @@ private fun DownloadOverlay() {
     val tasks by DownloadManager.tasks.collectAsState()
     val active = tasks.firstOrNull { it.isActive }
     val finished = tasks.firstOrNull { !it.isActive }
+
+    // Soft chime when a download finishes.
+    var lastDoneId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(finished?.id, finished?.status) {
+        val task = finished
+        if (task != null && task.status == DownloadStatus.DONE &&
+            task.id != lastDoneId
+        ) {
+            lastDoneId = task.id
+            UiSounds.done()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         AnimatedVisibility(
@@ -926,9 +1104,13 @@ private fun AppIcon(app: CatalogApp, size: Dp) {
         1 -> avatarUrl.takeIf { it != app.iconUrl }
         else -> null
     }
+    // Always the same square slot with the same corner radius,
+    // whatever shape the source image has; Crop fills the square
+    // without stretching.
     Box(
         modifier = Modifier
             .size(size)
+            .aspectRatio(1f)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, MaterialTheme.colorScheme.outline, shape),
@@ -1033,31 +1215,37 @@ private fun SectionHeader(title: String, onArrow: (() -> Unit)? = null) {
     }
 }
 
-/** A single app in a horizontal icon row. */
+/** A single app in a horizontal icon row: square icon, name below. */
 @Composable
 private fun AppTile(app: CatalogApp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(84.dp)
             .pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .clickable(interactionSource = interaction, indication = null) {
+                UiSounds.tap()
+                onClick()
+            }
     ) {
-        AppIcon(app = app, size = 76.dp)
+        AppIcon(app = app, size = 72.dp)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = app.name,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
         Text(
             text = categoryLabel(app.category),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -1078,7 +1266,10 @@ private fun AppRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     Surface(
-        onClick = onClick,
+        onClick = {
+            UiSounds.tap()
+            onClick()
+        },
         interactionSource = interaction,
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -1164,6 +1355,7 @@ private fun categoryIcon(category: String): ImageVector = when (category) {
     "Eğitim" -> Icons.Filled.School
     "İnternet" -> Icons.Filled.Explore
     "Hava Durumu" -> Icons.Filled.WbSunny
+    "Oyun" -> Icons.Filled.SportsEsports
     "Eklediklerim" -> Icons.Filled.Add
     else -> Icons.Filled.Apps
 }
@@ -1190,6 +1382,7 @@ private fun categoryLabel(category: String): String = stringResource(
         "Eğitim" -> R.string.category_education
         "İnternet" -> R.string.category_internet
         "Hava Durumu" -> R.string.category_weather
+        "Oyun" -> R.string.category_games
         else -> R.string.category_other
     }
 )
@@ -1212,6 +1405,7 @@ private fun DiscoverScreen(
     onOpen: (CatalogApp) -> Unit,
     onToggleFavorite: (CatalogApp) -> Unit,
     onSearchClick: () -> Unit,
+    onFavorites: () -> Unit,
     onAddRepo: () -> Unit,
     onSettings: () -> Unit,
     onCategory: (String) -> Unit,
@@ -1224,28 +1418,62 @@ private fun DiscoverScreen(
     val featured = remember(apps) { apps.filter { it.featured } }
     val popular = remember(apps) { apps.filter { it.popular } }
     val fresh = remember(apps) {
-        apps.filter { !it.featured && !it.popular }.take(12)
-            .ifEmpty { apps.take(12) }
+        apps.filter { !it.featured && !it.popular }.take(14)
+            .ifEmpty { apps.take(14) }
     }
     val forYou = remember(apps, settings.interestCategories) {
         if (settings.interestCategories.isEmpty()) {
             emptyList()
         } else {
-            apps.filter { it.category in settings.interestCategories }.take(12)
+            apps.filter { it.category in settings.interestCategories }.take(14)
         }
     }
     val categories = remember(apps) {
         apps.groupingBy { it.category }.eachCount().entries
             .sortedByDescending { it.value }
     }
+    val listState = rememberLazyListState()
+    ScrollTickEffect(listState)
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        // Compact header + add repo + settings
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        // Search first, right at the top: tapping it opens Search
+        // with the keyboard ready.
         item {
+            Spacer(modifier = Modifier.height(16.dp))
+            Surface(
+                onClick = {
+                    UiSounds.tap()
+                    onSearchClick()
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.search_hint),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            }
+            // Brand row with favorites / add / settings shortcuts
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 18.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -1262,6 +1490,32 @@ private fun DiscoverScreen(
                         fontWeight = FontWeight.Medium
                     )
                 }
+                IconButton(onClick = {
+                    UiSounds.tap()
+                    onFavorites()
+                }) {
+                    if (favoriteApps.isNotEmpty()) {
+                        BadgedBox(
+                            badge = {
+                                Badge(
+                                    containerColor = Color(0xFFFF8FAB),
+                                    contentColor = Color.Black
+                                ) { Text(favoriteApps.size.toString()) }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.Favorite,
+                                contentDescription = stringResource(R.string.favorites),
+                                tint = Color(0xFFFF8FAB)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            Icons.Filled.FavoriteBorder,
+                            contentDescription = stringResource(R.string.favorites)
+                        )
+                    }
+                }
                 IconButton(onClick = onAddRepo) {
                     Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_repo_title))
                 }
@@ -1269,30 +1523,55 @@ private fun DiscoverScreen(
                     Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            Surface(
-                onClick = onSearchClick,
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        }
+
+        // Categories as one compact chip row
+        if (categories.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(14.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.search_hint),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
+                    items(categories, key = { "catchip-${it.key}" }) { (category, count) ->
+                        Surface(
+                            onClick = {
+                                UiSounds.tap()
+                                onCategory(category)
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp, MaterialTheme.colorScheme.outline
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = 12.dp, vertical = 8.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    categoryIcon(category),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                                Text(
+                                    text = categoryLabel(category),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = count.toString(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1308,7 +1587,8 @@ private fun DiscoverScreen(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
-                    )
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1339,9 +1619,14 @@ private fun DiscoverScreen(
             }
         }
 
-        // Favorites
+        // Favorites strip; the arrow opens the full favorites page
         if (favoriteApps.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.section_favorites)) }
+            item {
+                SectionHeader(
+                    stringResource(R.string.section_favorites),
+                    onArrow = onFavorites
+                )
+            }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1354,142 +1639,40 @@ private fun DiscoverScreen(
             }
         }
 
-        // Collections
-        item { SectionHeader(stringResource(R.string.section_collections)) }
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(Collection.entries, key = { "col-${it.name}" }) { collection ->
-                    val count = apps.count { it.category in collection.categories }
-                    val interaction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { onCollection(collection) },
-                        interactionSource = interaction,
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .width(248.dp)
-                            .pressScale(interaction)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    collection.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(collection.titleRes),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = stringResource(collection.descRes),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            MiniBadge(
-                                pluralStringResource(
-                                    R.plurals.app_count, count, count
-                                ),
-                                MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Based on interests (if picked during setup)
-        if (forYou.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.section_for_you)) }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(forYou, key = { "you-${it.id}" }) { app ->
-                        AppTile(app = app, onClick = { onOpen(app) })
-                    }
-                }
-            }
-        }
-
-        // Featured: large graphite cards with icon, description,
-        // badges and a view button
+        // Featured as a two-column grid of compact cards
         if (featured.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.section_featured)) }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            items(featured.chunked(2), key = { "featrow-${it.first().id}" }) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(featured, key = { "feat-${it.id}" }) { app ->
+                    row.forEach { app ->
                         val interaction = remember { MutableInteractionSource() }
-                        val gradient = Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.surfaceVariant,
-                                MaterialTheme.colorScheme.surface
-                            )
-                        )
                         Surface(
-                            onClick = { onOpen(app) },
+                            onClick = {
+                                UiSounds.tap()
+                                onOpen(app)
+                            },
                             interactionSource = interaction,
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(20.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp, MaterialTheme.colorScheme.outline
                             ),
                             modifier = Modifier
-                                .width(300.dp)
+                                .weight(1f)
                                 .pressScale(interaction)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .background(gradient)
-                                    .padding(18.dp)
-                            ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    AppIcon(app = app, size = 64.dp)
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = app.name,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = app.id,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme
-                                                .onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    AppIcon(app = app, size = 52.dp)
+                                    Spacer(modifier = Modifier.weight(1f))
                                     IconButton(
                                         onClick = { onToggleFavorite(app) },
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         val fav = app.id in settings.favorites
                                         Icon(
@@ -1510,21 +1693,28 @@ private fun DiscoverScreen(
                                             } else {
                                                 MaterialTheme.colorScheme
                                                     .onSurfaceVariant
-                                            }
+                                            },
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = app.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = appDescription(app),
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     MiniBadge(
@@ -1537,86 +1727,96 @@ private fun DiscoverScreen(
                                             RaveBadgeGreen
                                         )
                                     }
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    Button(
-                                        onClick = { onOpen(app) },
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) {
-                                        Text(stringResource(R.string.view_details))
-                                    }
                                 }
                             }
                         }
+                    }
+                    if (row.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
 
-        // Categories: two-column grid of cards
-        item { SectionHeader(stringResource(R.string.section_categories)) }
-        items(categories.chunked(2), key = { "catrow-${it.first().key}" }) { row ->
-            Row(
+        // Collections as slim full-width rows
+        item { SectionHeader(stringResource(R.string.section_collections)) }
+        items(Collection.entries, key = { "col-${it.name}" }) { collection ->
+            val count = apps.count { it.category in collection.categories }
+            val interaction = remember { MutableInteractionSource() }
+            Surface(
+                onClick = {
+                    UiSounds.tap()
+                    onCollection(collection)
+                },
+                interactionSource = interaction,
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .pressScale(interaction)
             ) {
-                row.forEach { (category, count) ->
-                    val interaction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { onCategory(category) },
-                        interactionSource = interaction,
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .pressScale(interaction)
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = 14.dp, vertical = 14.dp
-                            ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    categoryIcon(category),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = categoryLabel(category),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = pluralStringResource(
-                                        R.plurals.app_count, count, count
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        Icon(
+                            collection.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(collection.titleRes),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(collection.descRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    MiniBadge(
+                        pluralStringResource(R.plurals.app_count, count, count),
+                        MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-                if (row.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+
+        // Based on interests (if picked during setup)
+        if (forYou.isNotEmpty()) {
+            item { SectionHeader(stringResource(R.string.section_for_you)) }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(forYou, key = { "you-${it.id}" }) { app ->
+                        AppTile(app = app, onClick = { onOpen(app) })
+                    }
                 }
             }
         }
@@ -1670,24 +1870,22 @@ private fun DiscoverScreen(
             }
         }
 
-        // All apps (first 8, the rest under Search)
+        // All apps (first 10, the rest under Search)
         item { SectionHeader(stringResource(R.string.section_all_apps), onArrow = onSearchClick) }
-        items(apps.take(8), key = { "all-${it.id}" }) { app ->
-            Box {
-                AppRow(
-                    app = app,
-                    subtitle = appDescription(app),
-                    trailing = if (app.id in installedIds) {
-                        stringResource(R.string.badge_installed)
-                    } else {
-                        null
-                    },
-                    trailingColor = RaveBadgeGreen,
-                    isFavorite = app.id in settings.favorites,
-                    onToggleFavorite = { onToggleFavorite(app) },
-                    onClick = { onOpen(app) }
-                )
-            }
+        items(apps.take(10), key = { "all-${it.id}" }) { app ->
+            AppRow(
+                app = app,
+                subtitle = appDescription(app),
+                trailing = if (app.id in installedIds) {
+                    stringResource(R.string.badge_installed)
+                } else {
+                    null
+                },
+                trailingColor = RaveBadgeGreen,
+                isFavorite = app.id in settings.favorites,
+                onToggleFavorite = { onToggleFavorite(app) },
+                onClick = { onOpen(app) }
+            )
         }
         item { Spacer(modifier = Modifier.height(24.dp)) }
     }
@@ -1698,6 +1896,7 @@ private fun DiscoverScreen(
 private fun SearchScreen(
     apps: List<CatalogApp>,
     initialCategory: String,
+    autoFocusSignal: Int = 0,
     favorites: Set<String>,
     installedIds: Set<String>,
     updateIds: Set<String>,
@@ -1824,6 +2023,20 @@ private fun SearchScreen(
             modifier = Modifier.padding(start = 16.dp, top = 20.dp)
         )
         Spacer(modifier = Modifier.height(14.dp))
+        val searchFocus = remember { FocusRequester() }
+        val keyboard = LocalSoftwareKeyboardController.current
+        // Opened from the Discover search bar: focus + keyboard.
+        LaunchedEffect(autoFocusSignal) {
+            if (autoFocusSignal > 0) {
+                delay(120)
+                try {
+                    searchFocus.requestFocus()
+                    keyboard?.show()
+                } catch (e: Exception) {
+                    // Field not attached yet; typing still works.
+                }
+            }
+        }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -1834,6 +2047,7 @@ private fun SearchScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
+                .focusRequester(searchFocus)
         )
         Spacer(modifier = Modifier.height(12.dp))
         Row(
@@ -1922,13 +2136,10 @@ private fun SearchScreen(
             }
         }
 
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            if (query.isNotBlank()) {
-                item {
-                    SectionHeader(stringResource(R.string.section_catalog_results))
-                }
-            }
-            if (filtered.isEmpty()) {
+        val resultsState = rememberLazyListState()
+        ScrollTickEffect(resultsState)
+        LazyColumn(state = resultsState, modifier = Modifier.fillMaxSize()) {
+            if (filtered.isEmpty() && query.isBlank()) {
                 item {
                     Text(
                         text = stringResource(R.string.no_results),
@@ -2037,7 +2248,10 @@ private fun GitHubRepoRow(result: GitHubRepoResult, onClick: () -> Unit) {
     val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     Surface(
-        onClick = onClick,
+        onClick = {
+            UiSounds.tap()
+            onClick()
+        },
         interactionSource = interaction,
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -2063,6 +2277,7 @@ private fun GitHubRepoRow(result: GitHubRepoResult, onClick: () -> Unit) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(54.dp)
+                    .aspectRatio(1f)
                     .clip(RoundedCornerShape(13.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             )
@@ -2116,12 +2331,11 @@ private fun MyAppsScreen(
     onDownloads: () -> Unit,
     onSettings: () -> Unit
 ) {
-    val favoriteApps = remember(apps, favorites) {
-        apps.filter { it.id in favorites }
-    }
     val context = LocalContext.current
     val tasks by DownloadManager.tasks.collectAsState()
     var updateStatus by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    ScrollTickEffect(listState)
 
     val updates = installedApps.mapNotNull { (app, version) ->
         val r = updateResults[app.id]
@@ -2133,7 +2347,7 @@ private fun MyAppsScreen(
     }
     val anyDownloading = tasks.any { it.isActive }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item {
             Row(
                 modifier = Modifier
@@ -2286,19 +2500,6 @@ private fun MyAppsScreen(
             }
         }
 
-        if (favoriteApps.isNotEmpty()) {
-            item { SectionHeader(stringResource(R.string.favorites)) }
-            items(favoriteApps, key = { "fav-${it.id}" }) { app ->
-                AppRow(
-                    app = app,
-                    subtitle = appDescription(app),
-                    isFavorite = true,
-                    onToggleFavorite = { onToggleFavorite(app) },
-                    onClick = { onOpen(app) }
-                )
-            }
-        }
-
         if (installedApps.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.installed_apps)) }
             items(installedApps, key = { "inst-${it.first.id}" }) { (app, version) ->
@@ -2322,6 +2523,107 @@ private fun MyAppsScreen(
                         onClick = { onOpen(app) }
                     )
                 }
+            }
+        }
+        item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+}
+
+/**
+ * Favorites: its own page (not buried in My Apps). Favorites are
+ * stored in settings, so they survive updates and restarts.
+ */
+@Composable
+private fun FavoritesScreen(
+    apps: List<CatalogApp>,
+    installedIds: Set<String>,
+    onOpen: (CatalogApp) -> Unit,
+    onToggleFavorite: (CatalogApp) -> Unit,
+    onDiscover: () -> Unit,
+    onBack: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    ScrollTickEffect(listState)
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        item {
+            Column(modifier = Modifier.padding(16.dp)) {
+                ScreenTopBar(stringResource(R.string.favorites), onBack)
+                if (apps.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    MiniBadge(
+                        pluralStringResource(
+                            R.plurals.app_count, apps.size, apps.size
+                        ),
+                        Color(0xFFFF8FAB)
+                    )
+                }
+            }
+        }
+        if (apps.isEmpty()) {
+            item {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp, vertical = 48.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(84.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.FavoriteBorder,
+                            contentDescription = null,
+                            tint = Color(0xFFFF8FAB),
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Text(
+                        text = stringResource(R.string.favorites_empty_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.favorites_empty_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Button(
+                        onClick = {
+                            UiSounds.tap()
+                            onDiscover()
+                        },
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Filled.Explore, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.tab_discover))
+                    }
+                }
+            }
+        } else {
+            items(apps, key = { "favpage-${it.id}" }) { app ->
+                AppRow(
+                    app = app,
+                    subtitle = appDescription(app),
+                    trailing = if (app.id in installedIds) {
+                        stringResource(R.string.badge_installed)
+                    } else {
+                        null
+                    },
+                    trailingColor = RaveBadgeGreen,
+                    isFavorite = true,
+                    onToggleFavorite = { onToggleFavorite(app) },
+                    onClick = { onOpen(app) }
+                )
             }
         }
         item { Spacer(modifier = Modifier.height(24.dp)) }
@@ -2357,6 +2659,7 @@ private fun InfoRow(icon: ImageVector, label: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DetailScreen(
     app: CatalogApp,
@@ -2373,6 +2676,15 @@ private fun DetailScreen(
     var loading by remember(app.id) { mutableStateOf(true) }
     var error by remember(app.id) { mutableStateOf<String?>(null) }
     var status by remember(app.id) { mutableStateOf<String?>(null) }
+    // Version picker state
+    var showVersionSheet by remember(app.id) { mutableStateOf(false) }
+    var releaseOptions by remember(app.id) {
+        mutableStateOf<List<ReleaseOption>?>(null)
+    }
+    var releasesLoading by remember(app.id) { mutableStateOf(false) }
+    var releasesError by remember(app.id) { mutableStateOf<String?>(null) }
+    // Full-screen screenshot index, null = gallery closed
+    var fullscreenShot by remember(app.id) { mutableStateOf<Int?>(null) }
     val installed = remember(app.id) { Installer.installedVersion(context, app.packageName) }
     // Download state is app-wide; it survives going back and returning.
     val tasks by DownloadManager.tasks.collectAsState()
@@ -2475,7 +2787,8 @@ private fun DetailScreen(
                 clipboard.setPrimaryClip(
                     ClipData.newPlainText(app.name, app.repoUrl)
                 )
-                status = context.getString(R.string.link_copied)
+                UiSounds.tap()
+                AppMessages.show(context.getString(R.string.link_copied))
             }) {
                 Icon(
                     Icons.Filled.Link,
@@ -2557,7 +2870,33 @@ private fun DetailScreen(
                 Text(stringResource(R.string.installed_version, installed), color = RaveBadgeGreen)
             }
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Version picker: install an older (or pre-release) version
+        // instead of only the latest.
+        if (!loading) {
+            OutlinedButton(
+                onClick = {
+                    UiSounds.tap()
+                    showVersionSheet = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Filled.History,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.version_select) +
+                        (release?.let { "  •  ${it.tag}" } ?: ""),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
 
         when {
             loading -> {
@@ -2649,9 +2988,15 @@ private fun DetailScreen(
                                 status = context.getString(R.string.download_restarted)
                             }
                             else -> {
+                                UiSounds.tap()
                                 DownloadManager.enqueue(context, app, r)
                                 status = context.getString(
                                     R.string.download_started_status
+                                )
+                                AppMessages.show(
+                                    context.getString(
+                                        R.string.download_downloading, app.name
+                                    )
                                 )
                             }
                         }
@@ -2719,102 +3064,6 @@ private fun DetailScreen(
                     }
                 }
 
-                if (screenshots.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Text(
-                        stringResource(R.string.screenshots),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(screenshots, key = { it }) { url ->
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(url)
-                                    .size(450, 950)
-                                    .crossfade(false)
-                                    .build(),
-                                contentDescription = app.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .width(150.dp)
-                                    .aspectRatio(9f / 19f)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                    .border(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outline,
-                                        RoundedCornerShape(16.dp)
-                                    )
-                            )
-                        }
-                    }
-                }
-
-                if (repoInfo != null) {
-                    val info = repoInfo!!
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Text(
-                        stringResource(R.string.repo_info),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ),
-                        border = BorderStroke(
-                            1.dp, MaterialTheme.colorScheme.outline
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(
-                                horizontal = 16.dp, vertical = 8.dp
-                            )
-                        ) {
-                            InfoRow(
-                                Icons.Filled.Star,
-                                stringResource(R.string.info_stars),
-                                info.stars.toString()
-                            )
-                            InfoRow(
-                                Icons.Filled.Code,
-                                stringResource(R.string.info_forks),
-                                info.forks.toString()
-                            )
-                            if (info.license.isNotBlank()) {
-                                InfoRow(
-                                    Icons.Filled.Shield,
-                                    stringResource(R.string.info_license),
-                                    info.license
-                                )
-                            }
-                            if (info.createdAt.isNotBlank()) {
-                                InfoRow(
-                                    Icons.Filled.Event,
-                                    stringResource(R.string.info_created),
-                                    info.createdAt
-                                )
-                            }
-                            if (info.pushedAt.isNotBlank()) {
-                                InfoRow(
-                                    Icons.Filled.Update,
-                                    stringResource(R.string.info_last_push),
-                                    info.pushedAt
-                                )
-                            }
-                        }
-                    }
-                }
-
                 if (r.notes.isNotBlank()) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(
@@ -2830,7 +3079,409 @@ private fun DetailScreen(
                 }
             }
         }
+        // All screenshots from the repo, tap for full screen.
+        // Shown even when the latest release has no APK.
+        if (screenshots.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.screenshots),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                MiniBadge(
+                    screenshots.size.toString(),
+                    MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(screenshots, key = { _, url -> url }) { index, url ->
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(url)
+                            .size(450, 950)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = app.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(150.dp)
+                            .aspectRatio(9f / 19f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable {
+                                UiSounds.tap()
+                                fullscreenShot = index
+                            }
+                    )
+                }
+            }
+        }
+
+        if (repoInfo != null) {
+            val info = repoInfo!!
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                stringResource(R.string.repo_info),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                border = BorderStroke(
+                    1.dp, MaterialTheme.colorScheme.outline
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp, vertical = 8.dp
+                    )
+                ) {
+                    InfoRow(
+                        Icons.Filled.Star,
+                        stringResource(R.string.info_stars),
+                        info.stars.toString()
+                    )
+                    InfoRow(
+                        Icons.Filled.Code,
+                        stringResource(R.string.info_forks),
+                        info.forks.toString()
+                    )
+                    if (info.license.isNotBlank()) {
+                        InfoRow(
+                            Icons.Filled.Shield,
+                            stringResource(R.string.info_license),
+                            info.license
+                        )
+                    }
+                    if (info.createdAt.isNotBlank()) {
+                        InfoRow(
+                            Icons.Filled.Event,
+                            stringResource(R.string.info_created),
+                            info.createdAt
+                        )
+                    }
+                    if (info.pushedAt.isNotBlank()) {
+                        InfoRow(
+                            Icons.Filled.Update,
+                            stringResource(R.string.info_last_push),
+                            info.pushedAt
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    // Version picker bottom sheet
+    if (showVersionSheet) {
+        LaunchedEffect(app.id) {
+            if (releaseOptions == null && !releasesLoading) {
+                releasesLoading = true
+                releasesError = null
+                try {
+                    releaseOptions = withContext(Dispatchers.IO) {
+                        GitHubApi.fetchReleases(app.owner, app.repo)
+                    }
+                } catch (e: Exception) {
+                    releasesError = e.localizedMessage(context)
+                }
+                releasesLoading = false
+            }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showVersionSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = stringResource(R.string.version_select),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.version_select_subtitle
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                when {
+                    releasesLoading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = 20.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(stringResource(R.string.releases_loading))
+                        }
+                    }
+                    releasesError != null -> {
+                        Text(
+                            text = stringResource(
+                                R.string.error_prefix, releasesError!!
+                            ),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(vertical = 20.dp)
+                        )
+                    }
+                    releaseOptions.isNullOrEmpty() -> {
+                        Text(
+                            text = stringResource(R.string.error_no_release),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 20.dp)
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 460.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                releaseOptions!!,
+                                key = { "rel-${it.tag}-${it.publishedAt}" }
+                            ) { option ->
+                                val selected = release?.tag == option.tag &&
+                                    release?.apkName == option.release?.apkName
+                                val available = option.release != null
+                                Surface(
+                                    onClick = {
+                                        if (available) {
+                                            UiSounds.tap()
+                                            release = option.release
+                                            error = null
+                                            status = null
+                                            showVersionSheet = false
+                                            AppMessages.show(
+                                                context.getString(
+                                                    R.string.version_selected_msg,
+                                                    option.tag
+                                                )
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outline
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .alpha(if (available) 1f else 0.45f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(
+                                            horizontal = 14.dp, vertical = 12.dp
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    MaterialTheme.colorScheme
+                                                        .surfaceVariant
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Download,
+                                                contentDescription = null,
+                                                tint = RaveBadgeGreen,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment =
+                                                    Alignment.CenterVertically,
+                                                horizontalArrangement =
+                                                    Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = option.tag,
+                                                    style = MaterialTheme
+                                                        .typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow =
+                                                        TextOverflow.Ellipsis
+                                                )
+                                                MiniBadge(
+                                                    stringResource(
+                                                        if (option.prerelease) {
+                                                            R.string
+                                                                .prerelease_label
+                                                        } else {
+                                                            R.string.stable_label
+                                                        }
+                                                    ),
+                                                    if (option.prerelease) {
+                                                        Color(0xFFFFB26B)
+                                                    } else {
+                                                        RaveBadgeGreen
+                                                    }
+                                                )
+                                            }
+                                            Text(
+                                                text = when {
+                                                    !available -> stringResource(
+                                                        R.string
+                                                            .no_apk_in_release
+                                                    )
+                                                    option.publishedAt
+                                                        .isNotBlank() ->
+                                                        option.publishedAt
+                                                            .take(10) + "  •  " +
+                                                            formatSize(
+                                                                option.release!!
+                                                                    .apkSizeBytes
+                                                            )
+                                                    else -> formatSize(
+                                                        option.release!!
+                                                            .apkSizeBytes
+                                                    )
+                                                },
+                                                style = MaterialTheme
+                                                    .typography.bodySmall,
+                                                color = MaterialTheme
+                                                    .colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (selected) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme
+                                                    .colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(28.dp))
+            }
+        }
+    }
+
+    // Full-screen screenshot viewer with swipe + counter
+    val shotIndex = fullscreenShot
+    if (shotIndex != null && screenshots.isNotEmpty()) {
+        Dialog(
+            onDismissRequest = { fullscreenShot = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            val pagerState = rememberPagerState(
+                initialPage = shotIndex.coerceIn(0, screenshots.lastIndex),
+                pageCount = { screenshots.size }
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(screenshots[page])
+                            .size(900, 1900)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = app.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MiniBadge(
+                        "${pagerState.currentPage + 1}/${screenshots.size}",
+                        Color.White
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    IconButton(
+                        onClick = { fullscreenShot = null },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.close),
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3196,6 +3847,10 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
                                 "fastlane/metadata/android/en-US/images/icon.png"
                         )
                     )
+                    UiSounds.tap()
+                    AppMessages.show(
+                        context.getString(R.string.track_done_msg, repo)
+                    )
                     onAdded()
                 }
             }
@@ -3229,6 +3884,35 @@ private fun formatSize(bytes: Long): String {
 /* ------------------------------------------------------------------ */
 /* First-run setup + Settings                                          */
 /* ------------------------------------------------------------------ */
+
+/** Title + description + switch row used in Settings. */
+@Composable
+private fun SettingsSwitchRow(
+    titleRes: Int,
+    descRes: Int,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(titleRes),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = stringResource(descRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -3294,16 +3978,46 @@ private fun AccentPicker(
     accent: AccentOption,
     onChange: (AccentOption) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    // Each color gets an equal share of the row width. (Fixed-size
+    // circles used to overflow the screen, leaving the last color —
+    // pink — half outside and hard to tap.)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         AccentOption.entries.forEach { option ->
             val selected = accent == option
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        UiSounds.tap()
+                        onChange(option)
+                    }
+                    .padding(vertical = 6.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(option.color)
-                        .clickable { onChange(option) },
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    3.dp,
+                                    MaterialTheme.colorScheme.onBackground,
+                                    CircleShape
+                                )
+                            } else {
+                                Modifier.border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outline,
+                                    CircleShape
+                                )
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (selected) {
@@ -3318,7 +4032,9 @@ private fun AccentPicker(
                 Text(
                     text = stringResource(option.labelRes),
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -3870,6 +4586,29 @@ private fun SettingsScreen(
                                 onSettingsChange(settings.copy(accent = it))
                             }
                         )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        SettingsSwitchRow(
+                            titleRes = R.string.settings_sound,
+                            descRes = R.string.settings_sound_desc,
+                            checked = settings.soundEnabled,
+                            onChange = {
+                                onSettingsChange(
+                                    settings.copy(soundEnabled = it)
+                                )
+                                if (it) UiSounds.tap()
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        SettingsSwitchRow(
+                            titleRes = R.string.settings_animated_bg,
+                            descRes = R.string.settings_animated_bg_desc,
+                            checked = settings.animatedBackground,
+                            onChange = {
+                                onSettingsChange(
+                                    settings.copy(animatedBackground = it)
+                                )
+                            }
+                        )
                         Spacer(modifier = Modifier.height(28.dp))
                         Text(
                             text = stringResource(R.string.interest_categories),
@@ -4076,6 +4815,9 @@ private fun CatalogDataSettings(
                     CatalogStore.clearCustom(context)
                     onCatalogChanged()
                     confirmClear = false
+                    AppMessages.show(
+                        context.getString(R.string.clear_added_done)
+                    )
                     message = context.getString(R.string.clear_added_done)
                     messageIsError = false
                 }) { Text(stringResource(R.string.clear_added_repos)) }
@@ -4111,6 +4853,8 @@ private fun CatalogDataSettings(
                     CatalogStore.exportJson(context, settings.favorites)
                 )
             )
+            UiSounds.tap()
+            AppMessages.show(context.getString(R.string.export_copied))
             message = context.getString(R.string.export_copied)
             messageIsError = false
         },
@@ -4152,6 +4896,7 @@ private fun CatalogDataSettings(
         onClick = {
             val imported = CatalogStore.importJson(context, importText)
             if (imported == null) {
+                AppMessages.show(context.getString(R.string.import_failed))
                 message = context.getString(R.string.import_failed)
                 messageIsError = true
             } else {
@@ -4160,6 +4905,7 @@ private fun CatalogDataSettings(
                 )
                 onCatalogChanged()
                 importText = ""
+                AppMessages.show(context.getString(R.string.import_done))
                 message = context.getString(R.string.import_done)
                 messageIsError = false
             }

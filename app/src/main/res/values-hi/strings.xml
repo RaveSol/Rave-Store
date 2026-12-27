@@ -223,4 +223,21 @@
     <string name="error_search_rate_limit">GitHub खोज सीमा पूरी हो गई। एक मिनट प्रतीक्षा करें और फिर प्रयास करें।</string>
     <string name="track_repo">इस रिपॉज़िटरी को ट्रैक करें</string>
     <string name="no_installable_apk">इस रिपॉज़िटरी के नवीनतम रिलीज़ में कोई इंस्टॉल करने योग्य APK नहीं मिला।</string>
+    <string name="category_games">गेम</string>
+    <string name="version_select">संस्करण चुनें</string>
+    <string name="version_select_subtitle">इंस्टॉल करने के लिए संस्करण चुनें</string>
+    <string name="stable_label">स्थिर</string>
+    <string name="prerelease_label">प्री-रिलीज़</string>
+    <string name="no_apk_in_release">इस संस्करण में APK नहीं है</string>
+    <string name="releases_loading">संस्करण लोड हो रहे हैं…</string>
+    <string name="favorite_added_msg">%1$s पसंदीदा में जोड़ा गया</string>
+    <string name="favorite_removed_msg">%1$s पसंदीदा से हटाया गया</string>
+    <string name="track_done_msg">%1$s अब ट्रैक किया जा रहा है</string>
+    <string name="favorites_empty_title">अभी कोई पसंदीदा नहीं</string>
+    <string name="favorites_empty_desc">किसी ऐप पर दिल दबाएँ, वह यहाँ सहेजा जाएगा और खोएगा नहीं।</string>
+    <string name="settings_sound">ध्वनि प्रभाव</string>
+    <string name="settings_sound_desc">टैप, टैब और स्क्रॉल के लिए हल्की आवाज़ें</string>
+    <string name="settings_animated_bg">एनिमेटेड पृष्ठभूमि</string>
+    <string name="settings_animated_bg_desc">काली पृष्ठभूमि पर धीरे-धीरे तैरते बिंदु</string>
+    <string name="version_selected_msg">संस्करण %1$s चुना गया</string>
 </resources>

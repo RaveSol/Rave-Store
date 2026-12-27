@@ -218,4 +218,21 @@
     <string name="error_search_rate_limit">GitHub arama sınırına ulaşıldı. Bir dakika bekleyip tekrar dene.</string>
     <string name="track_repo">Bu repoyu takip et</string>
     <string name="no_installable_apk">Bu reponun son sürümünde kurulabilir APK bulunamadı.</string>
+    <string name="category_games">Oyun</string>
+    <string name="version_select">Sürüm seç</string>
+    <string name="version_select_subtitle">Kurmak istediğin sürümü seç</string>
+    <string name="stable_label">Kararlı</string>
+    <string name="prerelease_label">Ön sürüm</string>
+    <string name="no_apk_in_release">Bu sürümde APK yok</string>
+    <string name="releases_loading">Sürümler yükleniyor…</string>
+    <string name="favorite_added_msg">%1$s favorilere eklendi</string>
+    <string name="favorite_removed_msg">%1$s favorilerden çıkarıldı</string>
+    <string name="track_done_msg">%1$s artık takip ediliyor</string>
+    <string name="favorites_empty_title">Henüz favori yok</string>
+    <string name="favorites_empty_desc">Bir uygulamanın kalbini işaretle, buraya kaydedilsin ve kaybolmasın.</string>
+    <string name="settings_sound">Ses efektleri</string>
+    <string name="settings_sound_desc">Dokunma, sekme ve kaydırma için yumuşak sesler</string>
+    <string name="settings_animated_bg">Hareketli arka plan</string>
+    <string name="settings_animated_bg_desc">Siyah arka planda yavaşça süzülen noktalar</string>
+    <string name="version_selected_msg">%1$s sürümü seçildi</string>
 </resources>

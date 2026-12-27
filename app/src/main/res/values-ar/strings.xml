@@ -243,4 +243,21 @@
     <string name="error_search_rate_limit">تم الوصول إلى حد بحث GitHub. انتظر دقيقة وحاول مرة أخرى.</string>
     <string name="track_repo">متابعة هذا المستودع</string>
     <string name="no_installable_apk">لم يتم العثور على APK قابل للتثبيت في أحدث إصدار لهذا المستودع.</string>
+    <string name="category_games">ألعاب</string>
+    <string name="version_select">اختر الإصدار</string>
+    <string name="version_select_subtitle">اختر الإصدار الذي تريد تثبيته</string>
+    <string name="stable_label">مستقر</string>
+    <string name="prerelease_label">إصدار أولي</string>
+    <string name="no_apk_in_release">لا يوجد APK في هذا الإصدار</string>
+    <string name="releases_loading">جارٍ تحميل الإصدارات…</string>
+    <string name="favorite_added_msg">تمت إضافة %1$s إلى المفضلة</string>
+    <string name="favorite_removed_msg">تمت إزالة %1$s من المفضلة</string>
+    <string name="track_done_msg">تتم الآن متابعة %1$s</string>
+    <string name="favorites_empty_title">لا توجد عناصر مفضلة بعد</string>
+    <string name="favorites_empty_desc">اضغط على القلب في أي تطبيق لحفظه هنا حتى لا تفقده.</string>
+    <string name="settings_sound">المؤثرات الصوتية</string>
+    <string name="settings_sound_desc">أصوات هادئة للمس والتبويبات والتمرير</string>
+    <string name="settings_animated_bg">خلفية متحركة</string>
+    <string name="settings_animated_bg_desc">نقاط تنجرف ببطء على الخلفية السوداء</string>
+    <string name="version_selected_msg">تم اختيار الإصدار %1$s</string>
 </resources>

@@ -223,4 +223,21 @@
     <string name="error_search_rate_limit">GitHub search limit reached. Wait a minute and try again.</string>
     <string name="track_repo">Track this repo</string>
     <string name="no_installable_apk">No installable APK found in this repo\'s latest release.</string>
+    <string name="category_games">Games</string>
+    <string name="version_select">Choose version</string>
+    <string name="version_select_subtitle">Pick the version you want to install</string>
+    <string name="stable_label">Stable</string>
+    <string name="prerelease_label">Pre-release</string>
+    <string name="no_apk_in_release">No APK in this version</string>
+    <string name="releases_loading">Loading versions…</string>
+    <string name="favorite_added_msg">%1$s added to favorites</string>
+    <string name="favorite_removed_msg">%1$s removed from favorites</string>
+    <string name="track_done_msg">%1$s is now tracked</string>
+    <string name="favorites_empty_title">No favorites yet</string>
+    <string name="favorites_empty_desc">Tap the heart on any app to save it here, so you never lose it.</string>
+    <string name="settings_sound">Sound effects</string>
+    <string name="settings_sound_desc">Soft sounds for taps, tabs and scrolling</string>
+    <string name="settings_animated_bg">Animated background</string>
+    <string name="settings_animated_bg_desc">Slowly drifting dots on the black background</string>
+    <string name="version_selected_msg">Version %1$s selected</string>
 </resources>
