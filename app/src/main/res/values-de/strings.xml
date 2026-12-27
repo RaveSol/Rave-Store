@@ -265,4 +265,5 @@
         <item quantity="one">%1$d App wird nach %2$s erneut geprüft (GitHub-Limit).</item>
         <item quantity="other">%1$d Apps werden nach %2$s erneut geprüft (GitHub-Limit).</item>
     </plurals>
+    <string name="show_less">Weniger anzeigen</string>
 </resources>

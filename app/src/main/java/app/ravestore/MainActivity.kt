@@ -1451,6 +1451,7 @@ private fun DiscoverScreen(
     }
     val listState = rememberLazyListState()
     ScrollTickEffect(listState)
+    var showAllPopular by remember { mutableStateOf(false) }
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         // Search first, right at the top: tapping it opens Search
@@ -1851,10 +1852,13 @@ private fun DiscoverScreen(
             }
         }
 
-        // Most popular: numbered ranking list
+        // Most popular: numbered ranking list, top 5 with expand
         if (popular.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.section_popular), onArrow = onSearchClick) }
-            itemsIndexed(popular, key = { _, app -> "pop-${app.id}" }) { index, app ->
+            itemsIndexed(
+                if (showAllPopular) popular else popular.take(5),
+                key = { _, app -> "pop-${app.id}" }
+            ) { index, app ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1881,6 +1885,27 @@ private fun DiscoverScreen(
                             isFavorite = app.id in settings.favorites,
                             onToggleFavorite = { onToggleFavorite(app) },
                             onClick = { onOpen(app) }
+                        )
+                    }
+                }
+            }
+            if (popular.size > 5) {
+                item {
+                    TextButton(
+                        onClick = {
+                            UiSounds.tap()
+                            showAllPopular = !showAllPopular
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Text(
+                            if (showAllPopular) {
+                                stringResource(R.string.show_less)
+                            } else {
+                                stringResource(R.string.see_all)
+                            }
                         )
                     }
                 }

@@ -265,4 +265,5 @@
         <item quantity="one">%1$d application sera revérifiée après %2$s (limite GitHub).</item>
         <item quantity="other">%1$d applications seront revérifiées après %2$s (limite GitHub).</item>
     </plurals>
+    <string name="show_less">Afficher moins</string>
 </resources>

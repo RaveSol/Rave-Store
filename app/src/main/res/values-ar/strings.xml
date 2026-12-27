@@ -289,4 +289,5 @@
         <item quantity="many">ستتم إعادة فحص %1$d تطبيقًا بعد %2$s (حدّ GitHub).</item>
         <item quantity="other">ستتم إعادة فحص %1$d تطبيق بعد %2$s (حدّ GitHub).</item>
     </plurals>
+    <string name="show_less">عرض أقل</string>
 </resources>

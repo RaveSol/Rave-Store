@@ -259,4 +259,5 @@
     <plurals name="check_waiting_count">
         <item quantity="other">%1$d uygulama %2$s sonrasında tekrar kontrol edilecek (GitHub sınırı).</item>
     </plurals>
+    <string name="show_less">Daha az göster</string>
 </resources>
