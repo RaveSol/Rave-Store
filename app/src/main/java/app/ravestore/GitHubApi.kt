@@ -5,34 +5,32 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * GitHub REST API istemcisi. Ekstra ağ kütüphanesi yok:
- * HttpURLConnection + org.json.
- * Not: Kimliksiz istek sınırı saatte 60; katalog gömülü olduğu için
- * API sadece detay/güncelleme kontrolünde çağrılır.
+ * GitHub REST API client. No networking library: HttpURLConnection +
+ * org.json. Note the unauthenticated limit of 60 requests/hour; the
+ * catalog is bundled, so the API is only called for detail views and
+ * update checks.
  */
 object GitHubApi {
 
-    class ApiException(message: String) : Exception(message)
-
-    /** Son release'i getirir ve en uygun APK asset'ini seçer. Ağ işi: IO thread'de çağır. */
+    /** Fetches the latest release and picks the best APK asset. Network: call on IO. */
     fun fetchLatestRelease(owner: String, repo: String): ReleaseInfo {
         val url = URL("https://api.github.com/repos/$owner/$repo/releases/latest")
         val conn = url.openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.3.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.4.0 (Android)")
         try {
             val code = conn.responseCode
-            if (code == 404) throw ApiException("Bu repo için yayınlanmış release bulunamadı.")
-            if (code == 403) throw ApiException("GitHub istek sınırına takıldık, biraz sonra tekrar dene.")
-            if (code !in 200..299) throw ApiException("GitHub hatası: HTTP $code")
+            if (code == 404) throw LocalizedException(R.string.error_no_release)
+            if (code == 403) throw LocalizedException(R.string.error_rate_limit)
+            if (code !in 200..299) throw LocalizedException(R.string.error_github_http, code)
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val assets = json.optJSONArray("assets")
-                ?: throw ApiException("Release içinde dosya yok.")
+                ?: throw LocalizedException(R.string.error_no_files)
             val apk = pickApk(assets)
-                ?: throw ApiException("Son release içinde APK dosyası yok.")
+                ?: throw LocalizedException(R.string.error_no_apk)
             return ReleaseInfo(
                 tag = json.optString("tag_name"),
                 name = json.optString("name"),
@@ -48,8 +46,8 @@ object GitHubApi {
     }
 
     /**
-     * APK seçimi: debug APK elenir; arm64-v8a > universal > abi'siz > diğerleri.
-     * Dönen üçlü: (dosya adı, boyut, indirme URL'si)
+     * APK choice: debug APKs are skipped; arm64-v8a > universal >
+     * no-ABI > the rest. Returns (file name, size, download URL).
      */
     private fun pickApk(assets: org.json.JSONArray): Triple<String, Long, String>? {
         data class Candidate(val name: String, val size: Long, val url: String, val score: Int)

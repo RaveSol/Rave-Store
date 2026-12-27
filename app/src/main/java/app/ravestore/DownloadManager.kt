@@ -20,7 +20,7 @@ data class DownloadTask(
     val app: CatalogApp,
     val release: ReleaseInfo,
     val status: DownloadStatus = DownloadStatus.QUEUED,
-    /** 0f..1f; boyut bilinmiyorsa -1f. */
+    /** 0f..1f; -1f when the size is unknown. */
     val progress: Float = -1f,
     val filePath: String? = null,
     val error: String? = null
@@ -31,12 +31,13 @@ data class DownloadTask(
 }
 
 /**
- * Uygulama genelinde tek indirme yöneticisi.
+ * The single app-wide download manager.
  *
- * İndirmeler ekranlardan bağımsız, uygulama scope'unda sırayla çalışır:
- * detay ekranından geri gitmek veya sekme değiştirmek indirmeyi durdurmaz.
- * Sürerken foreground service + bildirim ilerlemeyi gösterir; bitince
- * uygulama içi pop-up (ve izin varsa bildirim) haber verir.
+ * Downloads run one at a time in an application scope, independent of
+ * any screen: going back from the detail screen or switching tabs does
+ * not stop them. A foreground service and notification show progress;
+ * when a download finishes, an in-app popup (and a notification, if
+ * allowed) reports it.
  */
 object DownloadManager {
 
@@ -71,7 +72,7 @@ object DownloadManager {
         enqueue(context, task.app, task.release)
     }
 
-    /** Aktif/kuyruktaki indirmeyi iptal eder, bitmiş/başarısız kaydı siler. */
+    /** Cancels an active/queued download, or dismisses a finished/failed one. */
     fun cancelOrDismiss(taskId: String) {
         synchronized(lock) {
             cancelledIds.add(taskId)
@@ -102,8 +103,8 @@ object DownloadManager {
             val next = synchronized(lock) {
                 val queued = _tasks.value.firstOrNull { it.status == DownloadStatus.QUEUED }
                 if (queued == null) {
-                    // Kuyruk boş: kilit içinde işi bırak ki bu sırada
-                    // eklenen indirme yeni bir işlemci başlatabilsin.
+                    // Queue empty: release the processor inside the lock
+                    // so a download added meanwhile can start a new one.
                     processorJob = null
                 }
                 queued
@@ -147,11 +148,11 @@ object DownloadManager {
                 }
                 DownloadNotifications.showDone(context, next.app.name)
             } catch (e: CancellationException) {
-                // İptal: kayıt zaten listeden silindi.
+                // Cancelled: the entry was already removed from the list.
                 continue
             } catch (e: Exception) {
                 if (synchronized(lock) { next.id in cancelledIds }) continue
-                val message = e.message ?: "Bilinmeyen hata"
+                val message = e.localizedMessage(context)
                 update(next.id) {
                     it.copy(status = DownloadStatus.FAILED, error = message)
                 }
@@ -168,7 +169,7 @@ object DownloadManager {
                 Intent(context, DownloadService::class.java)
             )
         } catch (e: Exception) {
-            // Arka plandan başlatma kısıtı vb.: indirme uygulama içi sürer.
+            // Background-start restriction etc.: the download continues in-app.
         }
     }
 
@@ -176,7 +177,7 @@ object DownloadManager {
         try {
             context.stopService(Intent(context, DownloadService::class.java))
         } catch (e: Exception) {
-            // Yoksay
+            // Ignore
         }
         DownloadNotifications.cancelProgress(context)
     }

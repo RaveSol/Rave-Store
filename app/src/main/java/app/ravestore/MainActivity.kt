@@ -1,6 +1,7 @@
 package app.ravestore
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -50,8 +51,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -112,6 +113,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -122,7 +124,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -135,8 +140,8 @@ import java.io.File
 import java.util.Locale
 
 /*
- * Rave kimliği: siyah zemin + seçilebilir vurgu rengi (varsayılan açık
- * mavi, Rave Launcher teması). v0.2'deki morumsu Orion havası bırakıldı.
+ * Rave identity: black background + selectable accent color (light
+ * blue by default, from the Rave theme).
  */
 private val RaveBadgeGreen = Color(0xFF9BE15D)
 
@@ -177,7 +182,7 @@ private fun raveColorScheme(settings: UserSettings): ColorScheme {
     }
 }
 
-// Harf avatarları için sakin renk paleti (kartları boyamak için değil)
+// Muted palette for letter avatars (not for painting cards)
 private val AvatarPalette = listOf(
     Color(0xFF14555A), Color(0xFF5E2B33), Color(0xFF2E3A67), Color(0xFF4A2E5E),
     Color(0xFF1F4D3A), Color(0xFF5E4520), Color(0xFF274156), Color(0xFF55284F)
@@ -188,7 +193,7 @@ private fun colorFor(key: String): Color {
     return AvatarPalette[index]
 }
 
-/** Basınca hafif küçülme efekti. */
+/** Slight shrink effect when pressed. */
 @Composable
 private fun Modifier.pressScale(interactionSource: MutableInteractionSource): Modifier {
     val pressed by interactionSource.collectIsPressedAsState()
@@ -204,6 +209,12 @@ private fun Modifier.pressScale(interactionSource: MutableInteractionSource): Mo
 }
 
 class MainActivity : ComponentActivity() {
+
+    // Apply the chosen UI language to every resource lookup.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -212,6 +223,13 @@ class MainActivity : ComponentActivity() {
             fun updateSettings(new: UserSettings) {
                 settings = new
                 SettingsStore.save(context, new)
+            }
+            fun changeLanguage(tag: String) {
+                // Save first, then recreate so attachBaseContext picks
+                // the new language up. Navigation state is saveable,
+                // so the user stays where they were.
+                updateSettings(settings.copy(language = tag))
+                recreate()
             }
             MaterialTheme(colorScheme = raveColorScheme(settings)) {
                 Surface(
@@ -229,14 +247,17 @@ class MainActivity : ComponentActivity() {
                         if (done) {
                             RaveStoreApp(
                                 settings = settings,
-                                onSettingsChange = ::updateSettings
+                                onSettingsChange = ::updateSettings,
+                                onLanguageChange = ::changeLanguage
                             )
                         } else {
                             OnboardingScreen(
                                 initial = settings,
+                                onLanguageChange = ::changeLanguage,
                                 onPreview = { preview ->
-                                    // Tema seçimi anında görünsün ama kurulum
-                                    // bitene kadar bayrak işaretlenmesin.
+                                    // Preview theme choices instantly, but
+                                    // do not set the done flag until setup
+                                    // is finished.
                                     settings = preview.copy(onboardingDone = false)
                                 },
                                 onFinish = { finished ->
@@ -251,10 +272,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    DISCOVER("Keşfet", Icons.Filled.Explore),
-    SEARCH("Ara", Icons.Filled.Search),
-    MY_APPS("Uygulamalarım", Icons.Filled.Apps)
+private enum class Tab(val labelRes: Int, val icon: ImageVector) {
+    DISCOVER(R.string.tab_discover, Icons.Filled.Explore),
+    SEARCH(R.string.tab_search, Icons.Filled.Search),
+    MY_APPS(R.string.tab_my_apps, Icons.Filled.Apps)
 }
 
 private sealed interface Route {
@@ -268,15 +289,19 @@ private sealed interface Route {
 @Composable
 private fun RaveStoreApp(
     settings: UserSettings,
-    onSettingsChange: (UserSettings) -> Unit
+    onSettingsChange: (UserSettings) -> Unit,
+    onLanguageChange: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(Tab.DISCOVER) }
-    var detailApp by remember { mutableStateOf<CatalogApp?>(null) }
-    var showAddRepo by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var searchCategory by remember { mutableStateOf("Tümü") }
+    // Saveable so a language change (activity recreate) keeps the
+    // user on the same screen.
+    var tabName by rememberSaveable { mutableStateOf(Tab.DISCOVER.name) }
+    val tab = Tab.valueOf(tabName)
+    var detailAppId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAddRepo by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var searchCategory by rememberSaveable { mutableStateOf("Tümü") }
     var catalogVersion by remember { mutableStateOf(0) }
     val apps = remember(catalogVersion) {
         try {
@@ -284,6 +309,11 @@ private fun RaveStoreApp(
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    val detailApp = apps.firstOrNull { it.id == detailAppId }
+    fun openDetail(app: CatalogApp?) {
+        detailAppId = app?.id
     }
 
     val installedApps = remember(apps, tab, detailApp == null) {
@@ -312,14 +342,15 @@ private fun RaveStoreApp(
                 }
             }
             if (failures > 0) {
-                checkError =
-                    "$failures uygulama kontrol edilemedi (ağ veya GitHub sınırı olabilir)."
+                checkError = context.resources.getQuantityString(
+                    R.plurals.check_failed_count, failures, failures
+                )
             }
             checkingUpdates = false
         }
     }
 
-    // Açılışta bir kez güncelleme kontrolü (kullanıcı tercihine bağlı)
+    // One update check at startup (depends on the user preference)
     LaunchedEffect(apps, settings.updateCheckEnabled) {
         if (settings.updateCheckEnabled && installedApps.isNotEmpty()) {
             checkUpdates(installedApps)
@@ -339,7 +370,7 @@ private fun RaveStoreApp(
     }
 
     BackHandler(enabled = route !is Route.TabRoute) {
-        detailApp = null
+        openDetail(null)
         showAddRepo = false
         showSettings = false
     }
@@ -347,15 +378,15 @@ private fun RaveStoreApp(
     Scaffold(
         bottomBar = {
             Column {
-                // İndirme mini barı + bitince pop-up, alt menünün üstünde
+                // Download mini bar + finished popup, above the bottom bar
                 DownloadOverlay()
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = tab == t && route is Route.TabRoute,
                             onClick = {
-                                tab = t
-                                detailApp = null
+                                tabName = t.name
+                                openDetail(null)
                                 showAddRepo = false
                                 showSettings = false
                             },
@@ -369,13 +400,13 @@ private fun RaveStoreApp(
                                             ) { Text(updateCount.toString()) }
                                         }
                                     ) {
-                                        Icon(t.icon, contentDescription = t.label)
+                                        Icon(t.icon, contentDescription = stringResource(t.labelRes))
                                     }
                                 } else {
-                                    Icon(t.icon, contentDescription = t.label)
+                                    Icon(t.icon, contentDescription = stringResource(t.labelRes))
                                 }
                             },
-                            label = { Text(t.label) }
+                            label = { Text(stringResource(t.labelRes)) }
                         )
                     }
                 }
@@ -401,18 +432,18 @@ private fun RaveStoreApp(
                     val initial = initialState
                     val target = targetState
                     when {
-                        // Detay/alt ekran açılışı: alttan yukarı + fade
+                        // Detail/sub-screen opens: slide up + fade
                         target !is Route.TabRoute && initial is Route.TabRoute ->
                             (slideInVertically(tween(300)) { it / 8 } + fadeIn(tween(300)))
                                 .togetherWith(fadeOut(tween(200)))
-                        // Geri dönüş
+                        // Going back
                         target is Route.TabRoute && initial !is Route.TabRoute ->
                             fadeIn(tween(260))
                                 .togetherWith(
                                     slideOutVertically(tween(260)) { it / 8 } +
                                         fadeOut(tween(220))
                                 )
-                        // Sekme geçişi: yönüne göre yatay kayma
+                        // Tab switch: horizontal slide in travel direction
                         initial is Route.TabRoute && target is Route.TabRoute -> {
                             val forward = target.tab.ordinal > initial.tab.ordinal
                             val enterOffset: (Int) -> Int =
@@ -433,7 +464,7 @@ private fun RaveStoreApp(
                 when (current) {
                     is Route.Detail -> DetailScreen(
                         app = current.app,
-                        onBack = { detailApp = null }
+                        onBack = { openDetail(null) }
                     )
                     Route.AddRepo -> AddRepoScreen(
                         onBack = { showAddRepo = false },
@@ -441,13 +472,14 @@ private fun RaveStoreApp(
                             catalogVersion++
                             showAddRepo = false
                             searchCategory = "Eklediklerim"
-                            tab = Tab.SEARCH
+                            tabName = Tab.SEARCH.name
                         }
                     )
                     Route.Settings -> SettingsScreen(
                         settings = settings,
                         categories = apps.map { it.category }.distinct().sorted(),
                         onSettingsChange = onSettingsChange,
+                        onLanguageChange = onLanguageChange,
                         onBack = { showSettings = false }
                     )
                     is Route.TabRoute -> when (current.tab) {
@@ -455,20 +487,20 @@ private fun RaveStoreApp(
                             apps = apps,
                             settings = settings,
                             updateCount = updateCount,
-                            onOpen = { detailApp = it },
-                            onSearchClick = { tab = Tab.SEARCH },
+                            onOpen = { openDetail(it) },
+                            onSearchClick = { tabName = Tab.SEARCH.name },
                             onAddRepo = { showAddRepo = true },
                             onSettings = { showSettings = true },
                             onCategory = { category ->
                                 searchCategory = category
-                                tab = Tab.SEARCH
+                                tabName = Tab.SEARCH.name
                             },
-                            onMyApps = { tab = Tab.MY_APPS }
+                            onMyApps = { tabName = Tab.MY_APPS.name }
                         )
                         Tab.SEARCH -> SearchScreen(
                             apps = apps,
                             initialCategory = searchCategory,
-                            onOpen = { detailApp = it },
+                            onOpen = { openDetail(it) },
                             onAddRepo = { showAddRepo = true }
                         )
                         Tab.MY_APPS -> MyAppsScreen(
@@ -477,7 +509,7 @@ private fun RaveStoreApp(
                             checking = checkingUpdates,
                             checkError = checkError,
                             onCheck = { checkUpdates(installedApps) },
-                            onOpen = { detailApp = it },
+                            onOpen = { openDetail(it) },
                             onSettings = { showSettings = true }
                         )
                     }
@@ -488,8 +520,8 @@ private fun RaveStoreApp(
 }
 
 /**
- * Alt menünün üstünde: aktif indirme için ince ilerleme barı,
- * biten/başarısız indirme için alttan kayarak gelen pop-up.
+ * Above the bottom bar: a thin progress bar for the active download,
+ * and a popup that slides up for finished/failed downloads.
  */
 @Composable
 private fun DownloadOverlay() {
@@ -525,9 +557,13 @@ private fun DownloadOverlay() {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (task.status == DownloadStatus.DONE) {
-                                    "${task.app.name} indi"
+                                    stringResource(
+                                        R.string.download_done_title, task.app.name
+                                    )
                                 } else {
-                                    "${task.app.name} indirilemedi"
+                                    stringResource(
+                                        R.string.download_failed_title, task.app.name
+                                    )
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
@@ -536,9 +572,9 @@ private fun DownloadOverlay() {
                             )
                             Text(
                                 text = if (task.status == DownloadStatus.DONE) {
-                                    "Kurmaya hazır."
+                                    stringResource(R.string.ready_to_install)
                                 } else {
-                                    task.error ?: "Bilinmeyen hata"
+                                    task.error ?: stringResource(R.string.unknown_error)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -557,15 +593,15 @@ private fun DownloadOverlay() {
                                         DownloadManager.dismiss(task.id)
                                     }
                                 }
-                            ) { Text("Kur") }
+                            ) { Text(stringResource(R.string.action_install)) }
                         } else {
                             Button(
                                 shape = RoundedCornerShape(16.dp),
                                 onClick = { DownloadManager.retry(context, task.id) }
-                            ) { Text("Tekrar dene") }
+                            ) { Text(stringResource(R.string.action_retry)) }
                         }
                         IconButton(onClick = { DownloadManager.dismiss(task.id) }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Kapat")
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
                         }
                     }
                 }
@@ -596,13 +632,21 @@ private fun DownloadOverlay() {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = when {
-                                task.status == DownloadStatus.QUEUED ->
-                                    "${task.app.name} kuyrukta bekliyor"
-                                task.progress >= 0f ->
-                                    "${task.app.name} indiriliyor: %${(task.progress * 100).toInt()}"
-                                else -> "${task.app.name} indiriliyor…"
+                                task.status == DownloadStatus.QUEUED -> stringResource(
+                                    R.string.download_queued, task.app.name
+                                )
+                                task.progress >= 0f -> stringResource(
+                                    R.string.download_progress,
+                                    task.app.name,
+                                    (task.progress * 100).toInt()
+                                )
+                                else -> stringResource(
+                                    R.string.download_downloading, task.app.name
+                                )
                             } + if (queuedCount > 0 && task.status == DownloadStatus.DOWNLOADING) {
-                                "  •  kuyrukta $queuedCount"
+                                "  " + pluralStringResource(
+                                    R.plurals.queued_count, queuedCount, queuedCount
+                                )
                             } else {
                                 ""
                             },
@@ -618,7 +662,7 @@ private fun DownloadOverlay() {
                         ) {
                             Icon(
                                 Icons.Filled.Close,
-                                contentDescription = "İndirmeyi iptal et",
+                                contentDescription = stringResource(R.string.cancel_download),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -647,7 +691,7 @@ private fun DownloadOverlay() {
     }
 }
 
-/** Uygulama ikonu: Coil ile iconUrl, yüklenemezse renkli harf avatarı. */
+/** App icon: iconUrl via Coil, colored letter avatar if it fails to load. */
 @Composable
 private fun AppIcon(app: CatalogApp, size: Dp) {
     var failed by remember(app.id, app.iconUrl) { mutableStateOf(false) }
@@ -693,7 +737,7 @@ private fun SectionHeader(title: String, onArrow: (() -> Unit)? = null) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // Rave imzası: başlığın solunda ince vurgu çizgisi
+            // Rave signature: thin accent line left of the title
             Box(
                 modifier = Modifier
                     .width(4.dp)
@@ -710,13 +754,13 @@ private fun SectionHeader(title: String, onArrow: (() -> Unit)? = null) {
         }
         if (onArrow != null) {
             IconButton(onClick = onArrow, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.ArrowForward, contentDescription = "Tümünü gör")
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = stringResource(R.string.see_all))
             }
         }
     }
 }
 
-/** Yatay ikon satırındaki tek uygulama. */
+/** A single app in a horizontal icon row. */
 @Composable
 private fun AppTile(app: CatalogApp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
@@ -736,7 +780,7 @@ private fun AppTile(app: CatalogApp, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = app.category,
+            text = categoryLabel(app.category),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -745,7 +789,7 @@ private fun AppTile(app: CatalogApp, onClick: () -> Unit) {
     }
 }
 
-/** İkonlu liste satırı (Ara / Uygulamalarım / Keşfet alt liste). */
+/** List row with icon (Search / My Apps / Discover bottom list). */
 @Composable
 private fun AppRow(
     app: CatalogApp,
@@ -811,6 +855,40 @@ private fun categoryIcon(category: String): ImageVector = when (category) {
     else -> Icons.Filled.Apps
 }
 
+/**
+ * Catalog categories are stored under their Turkish names (they are
+ * also the keys for interest categories); this maps them to the
+ * localized label for display.
+ */
+@Composable
+private fun categoryLabel(category: String): String = stringResource(
+    when (category) {
+        "Tümü" -> R.string.category_all
+        "Eklediklerim" -> R.string.category_added
+        "Araçlar" -> R.string.category_tools
+        "Medya" -> R.string.category_media
+        "Güvenlik" -> R.string.category_security
+        "Dosya" -> R.string.category_files
+        "Klavye" -> R.string.category_keyboard
+        "Sosyal" -> R.string.category_social
+        "Haber" -> R.string.category_news
+        "İletişim" -> R.string.category_communication
+        "Harita" -> R.string.category_maps
+        "Eğitim" -> R.string.category_education
+        "İnternet" -> R.string.category_internet
+        "Hava Durumu" -> R.string.category_weather
+        else -> R.string.category_other
+    }
+)
+
+/** Catalog description in the UI language (Turkish, else English). */
+@Composable
+private fun appDescription(app: CatalogApp): String {
+    val language = LocalConfiguration.current.locales[0].language
+    val description = app.localizedDescription(language)
+    return description.ifBlank { stringResource(R.string.custom_app_description) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DiscoverScreen(
@@ -843,7 +921,7 @@ private fun DiscoverScreen(
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        // Kompakt başlık + repo ekle + ayarlar
+        // Compact header + add repo + settings
         item {
             Row(
                 modifier = Modifier
@@ -859,17 +937,17 @@ private fun DiscoverScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "GitHub uygulamaları, tek mağazada",
+                        text = stringResource(R.string.tagline),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium
                     )
                 }
                 IconButton(onClick = onAddRepo) {
-                    Icon(Icons.Filled.Add, contentDescription = "GitHub repo linki ekle")
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_repo_title))
                 }
                 IconButton(onClick = onSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Ayarlar")
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))
@@ -892,7 +970,7 @@ private fun DiscoverScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Uygulama ara",
+                        text = stringResource(R.string.search_hint),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyLarge
                     )
@@ -900,7 +978,7 @@ private fun DiscoverScreen(
             }
         }
 
-        // Güncelleme bandı: ince, siyah üstüne vurgu çerçeveli
+        // Update banner: thin, accent-framed on black
         if (updateCount > 0) {
             item {
                 Card(
@@ -925,13 +1003,15 @@ private fun DiscoverScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "$updateCount güncelleme var",
+                            text = pluralStringResource(
+                                R.plurals.updates_available, updateCount, updateCount
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
                         Icon(
-                            Icons.Filled.ArrowForward,
+                            Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
@@ -940,9 +1020,9 @@ private fun DiscoverScreen(
             }
         }
 
-        // İlgi alanlarına göre (kurulumda seçildiyse)
+        // Based on interests (if picked during setup)
         if (forYou.isNotEmpty()) {
-            item { SectionHeader("İlgi Alanlarına Göre") }
+            item { SectionHeader(stringResource(R.string.section_for_you)) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -955,9 +1035,9 @@ private fun DiscoverScreen(
             }
         }
 
-        // Öne Çıkanlar: yatay, kompakt kartlar (büyük renkli Orion kartları değil)
+        // Featured: horizontal, compact cards
         if (featured.isNotEmpty()) {
-            item { SectionHeader("Öne Çıkanlar") }
+            item { SectionHeader(stringResource(R.string.section_featured)) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1001,7 +1081,7 @@ private fun DiscoverScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = app.category,
+                                                text = categoryLabel(app.category),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.primary,
                                                 fontWeight = FontWeight.Medium
@@ -1010,7 +1090,7 @@ private fun DiscoverScreen(
                                     }
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Text(
-                                        text = app.description,
+                                        text = appDescription(app),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -1024,8 +1104,8 @@ private fun DiscoverScreen(
             }
         }
 
-        // Kategoriler: kompakt çipler
-        item { SectionHeader("Kategoriler") }
+        // Categories: compact chips
+        item { SectionHeader(stringResource(R.string.section_categories)) }
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1053,13 +1133,15 @@ private fun DiscoverScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = category,
+                                    text = categoryLabel(category),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
                                 Text(
-                                    text = "$count uygulama",
+                                    text = pluralStringResource(
+                                        R.plurals.app_count, count, count
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1070,8 +1152,8 @@ private fun DiscoverScreen(
             }
         }
 
-        // Yeni ve Güncellenen
-        item { SectionHeader("Yeni ve Güncellenen", onArrow = onSearchClick) }
+        // New and updated
+        item { SectionHeader(stringResource(R.string.section_new_updated), onArrow = onSearchClick) }
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1083,9 +1165,9 @@ private fun DiscoverScreen(
             }
         }
 
-        // En Popüler: numaralı sıralama listesi
+        // Most popular: numbered ranking list
         if (popular.isNotEmpty()) {
-            item { SectionHeader("En Popüler", onArrow = onSearchClick) }
+            item { SectionHeader(stringResource(R.string.section_popular), onArrow = onSearchClick) }
             itemsIndexed(popular, key = { _, app -> "pop-${app.id}" }) { index, app ->
                 Row(
                     modifier = Modifier
@@ -1104,8 +1186,8 @@ private fun DiscoverScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         AppRow(
                             app = app,
-                            subtitle = app.description,
-                            trailing = app.category,
+                            subtitle = appDescription(app),
+                            trailing = categoryLabel(app.category),
                             onClick = { onOpen(app) }
                         )
                     }
@@ -1113,14 +1195,14 @@ private fun DiscoverScreen(
             }
         }
 
-        // Tüm uygulamalar (ilk 8, devamı Ara'da)
-        item { SectionHeader("Tüm Uygulamalar", onArrow = onSearchClick) }
+        // All apps (first 8, the rest under Search)
+        item { SectionHeader(stringResource(R.string.section_all_apps), onArrow = onSearchClick) }
         items(apps.take(8), key = { "all-${it.id}" }) { app ->
             Box(modifier = Modifier.animateItem()) {
                 AppRow(
                     app = app,
-                    subtitle = app.description,
-                    trailing = app.category,
+                    subtitle = appDescription(app),
+                    trailing = categoryLabel(app.category),
                     onClick = { onOpen(app) }
                 )
             }
@@ -1147,12 +1229,13 @@ private fun SearchScreen(
             (query.isBlank() ||
                 app.name.contains(query, ignoreCase = true) ||
                 app.description.contains(query, ignoreCase = true) ||
+                app.descriptionEn.contains(query, ignoreCase = true) ||
                 app.id.contains(query, ignoreCase = true))
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            text = "Ara",
+            text = stringResource(R.string.tab_search),
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 16.dp, top = 20.dp)
@@ -1161,7 +1244,7 @@ private fun SearchScreen(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Uygulama ara") },
+            placeholder = { Text(stringResource(R.string.search_hint)) },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
@@ -1180,7 +1263,7 @@ private fun SearchScreen(
                 FilterChip(
                     selected = category == c,
                     onClick = { category = c },
-                    label = { Text(c) }
+                    label = { Text(categoryLabel(c)) }
                 )
             }
         }
@@ -1209,12 +1292,12 @@ private fun SearchScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "GitHub repo linki ekle",
+                        text = stringResource(R.string.add_repo_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Katalogda olmayan bir uygulamayı linkiyle ekle",
+                        text = stringResource(R.string.add_repo_card_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1224,7 +1307,7 @@ private fun SearchScreen(
 
         if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Sonuç bulunamadı.")
+                Text(stringResource(R.string.no_results))
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -1232,8 +1315,8 @@ private fun SearchScreen(
                     Box(modifier = Modifier.animateItem()) {
                         AppRow(
                             app = app,
-                            subtitle = app.description,
-                            trailing = app.category,
+                            subtitle = appDescription(app),
+                            trailing = categoryLabel(app.category),
                             onClick = { onOpen(app) }
                         )
                     }
@@ -1277,13 +1360,13 @@ private fun MyAppsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Uygulamalarım",
+                    text = stringResource(R.string.tab_my_apps),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Ayarlar")
+                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
@@ -1295,7 +1378,7 @@ private fun MyAppsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Güncellemeler",
+                    text = stringResource(R.string.updates),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -1303,18 +1386,27 @@ private fun MyAppsScreen(
                     enabled = updates.isNotEmpty() && !anyDownloading,
                     shape = RoundedCornerShape(16.dp),
                     onClick = {
-                        // Hepsini arka plan kuyruğuna at; indirme ekran
-                        // değişse de sürer, bitenler pop-up ile haber verir.
+                        // Queue them all in the background; downloads
+                        // survive screen changes and report via popup.
                         updates.forEach { (app, _, r) ->
                             DownloadManager.enqueue(context, app, r)
                         }
-                        updateStatus =
-                            "${updates.size} güncelleme indirme kuyruğuna eklendi. " +
-                                "İndirmeler arka planda sürer; bitince altta " +
-                                "\"Kur\" pop-up'ı çıkar. Android her kurulumda onay ister."
+                        updateStatus = context.resources.getQuantityString(
+                            R.plurals.updates_queued_message,
+                            updates.size,
+                            updates.size
+                        )
                     }
                 ) {
-                    Text(if (anyDownloading) "İndiriliyor…" else "Tümünü güncelle")
+                    Text(
+                        stringResource(
+                            if (anyDownloading) {
+                                R.string.downloading_ellipsis
+                            } else {
+                                R.string.update_all
+                            }
+                        )
+                    )
                 }
             }
             if (updateStatus != null) {
@@ -1335,7 +1427,11 @@ private fun MyAppsScreen(
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (checking) "Kontrol ediliyor…" else "Güncellemeleri Kontrol Et")
+                Text(
+                    stringResource(
+                        if (checking) R.string.checking_updates else R.string.check_updates
+                    )
+                )
             }
             if (checking) {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1347,7 +1443,7 @@ private fun MyAppsScreen(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text("  Son sürümler kontrol ediliyor…")
+                    Text(stringResource(R.string.checking_latest_versions))
                 }
             }
             if (checkError != null) {
@@ -1364,13 +1460,13 @@ private fun MyAppsScreen(
         if (updates.isEmpty()) {
             item {
                 Text(
-                    text = if (installedApps.isEmpty()) {
-                        "Katalogdaki uygulamalardan kurulu olan yok."
-                    } else if (updateResults.isEmpty()) {
-                        "Henüz güncelleme kontrolü yapılmadı."
-                    } else {
-                        "Her şey güncel görünüyor. 🎉"
-                    },
+                    text = stringResource(
+                        when {
+                            installedApps.isEmpty() -> R.string.no_installed_apps
+                            updateResults.isEmpty() -> R.string.no_update_check_yet
+                            else -> R.string.all_up_to_date
+                        }
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 )
@@ -1383,15 +1479,17 @@ private fun MyAppsScreen(
                         app = app,
                         subtitle = "$version → ${r.tag} • ${formatSize(r.apkSizeBytes)}",
                         trailing = when (task?.status) {
-                            DownloadStatus.QUEUED -> "Kuyrukta"
+                            DownloadStatus.QUEUED ->
+                                stringResource(R.string.status_queued)
                             DownloadStatus.DOWNLOADING ->
                                 if (task.progress >= 0f) {
                                     "%${(task.progress * 100).toInt()}"
                                 } else {
-                                    "İndiriliyor"
+                                    stringResource(R.string.status_downloading)
                                 }
-                            DownloadStatus.DONE -> "İndi"
-                            else -> "Güncelle"
+                            DownloadStatus.DONE ->
+                                stringResource(R.string.status_downloaded)
+                            else -> stringResource(R.string.action_update)
                         },
                         trailingColor = RaveBadgeGreen,
                         onClick = { onOpen(app) }
@@ -1401,20 +1499,21 @@ private fun MyAppsScreen(
         }
 
         if (installedApps.isNotEmpty()) {
-            item { SectionHeader("Kurulu Uygulamalar") }
+            item { SectionHeader(stringResource(R.string.installed_apps)) }
             items(installedApps, key = { "inst-${it.first.id}" }) { (app, version) ->
                 val r = updateResults[app.id]
+                val hasUpdate = r != null && Installer.hasUpdate(version, r.tag)
                 val trailing = when {
                     r == null -> null
-                    Installer.hasUpdate(version, r.tag) -> "Güncelleme var"
-                    else -> "Güncel"
+                    hasUpdate -> stringResource(R.string.update_available_label)
+                    else -> stringResource(R.string.up_to_date_label)
                 }
                 Box(modifier = Modifier.animateItem()) {
                     AppRow(
                         app = app,
-                        subtitle = "Kurulu sürüm: $version",
+                        subtitle = stringResource(R.string.installed_version, version),
                         trailing = trailing,
-                        trailingColor = if (trailing == "Güncelleme var") {
+                        trailingColor = if (hasUpdate) {
                             RaveBadgeGreen
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -1465,7 +1564,7 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
     var error by remember(app.id) { mutableStateOf<String?>(null) }
     var status by remember(app.id) { mutableStateOf<String?>(null) }
     val installed = remember(app.id) { Installer.installedVersion(context, app.packageName) }
-    // İndirme durumu uygulama genelinde; geri gidip dönsen de kaybolmaz.
+    // Download state is app-wide; it survives going back and returning.
     val tasks by DownloadManager.tasks.collectAsState()
     val task = tasks.firstOrNull { it.id == app.id }
 
@@ -1477,7 +1576,7 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                 GitHubApi.fetchLatestRelease(app.owner, app.repo)
             }
         } catch (e: Exception) {
-            error = e.message ?: "Bilinmeyen hata"
+            error = e.localizedMessage(context)
         } finally {
             loading = false
         }
@@ -1496,7 +1595,7 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            Icon(Icons.Filled.ArrowBack, contentDescription = "Geri")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
         }
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -1520,7 +1619,7 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
-                        text = app.category,
+                        text = categoryLabel(app.category),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -1529,7 +1628,7 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
-        Text(app.description, style = MaterialTheme.typography.bodyLarge)
+        Text(appDescription(app), style = MaterialTheme.typography.bodyLarge)
         if (installed != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1540,7 +1639,7 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Kurulu sürüm: $installed", color = RaveBadgeGreen)
+                Text(stringResource(R.string.installed_version, installed), color = RaveBadgeGreen)
             }
         }
         Spacer(modifier = Modifier.height(20.dp))
@@ -1549,17 +1648,17 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
             loading -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    Text("  Son sürüm kontrol ediliyor…")
+                    Text(stringResource(R.string.checking_latest_version))
                 }
             }
             error != null -> {
-                Text("Hata: $error", color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.error_prefix, error!!), color = MaterialTheme.colorScheme.error)
             }
             release != null -> {
                 val r = release!!
                 val update = Installer.hasUpdate(installed, r.tag)
 
-                // Aktif indirme ilerlemesi (animasyonlu)
+                // Active download progress (animated)
                 AnimatedVisibility(
                     visible = task != null && task.isActive,
                     enter = fadeIn(tween(260)) + slideInVertically(tween(260)) { -it / 3 },
@@ -1581,22 +1680,29 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Text("İndiriliyor: %${(task.progress * 100).toInt()}")
+                            Text(
+                                stringResource(
+                                    R.string.downloading_percent,
+                                    (task.progress * 100).toInt()
+                                )
+                            )
                         } else {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth(),
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                if (task?.status == DownloadStatus.QUEUED) {
-                                    "Kuyrukta bekliyor…"
-                                } else {
-                                    "İndiriliyor…"
-                                }
+                                stringResource(
+                                    if (task?.status == DownloadStatus.QUEUED) {
+                                        R.string.queued_waiting
+                                    } else {
+                                        R.string.downloading_ellipsis
+                                    }
+                                )
                             )
                         }
                         Text(
-                            text = "Geri gitsen de indirme arka planda sürer.",
+                            text = stringResource(R.string.background_note),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1614,8 +1720,9 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                         when {
                             task?.status == DownloadStatus.DONE && task.filePath != null -> {
                                 if (!Installer.canInstall(context)) {
-                                    status =
-                                        "Önce Rave Store'a uygulama kurma izni vermen gerekiyor."
+                                    status = context.getString(
+                                        R.string.install_permission_needed
+                                    )
                                     Installer.openInstallPermissionSettings(context)
                                 } else {
                                     Installer.launchInstall(context, File(task.filePath))
@@ -1624,27 +1731,33 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                             }
                             task?.status == DownloadStatus.FAILED -> {
                                 DownloadManager.retry(context, task.id)
-                                status = "İndirme yeniden başlatıldı."
+                                status = context.getString(R.string.download_restarted)
                             }
                             else -> {
                                 DownloadManager.enqueue(context, app, r)
-                                status =
-                                    "İndirme başladı. Geri gitsen de arka planda sürer; " +
-                                        "bitince altta \"Kur\" pop-up'ı çıkar."
+                                status = context.getString(
+                                    R.string.download_started_status
+                                )
                             }
                         }
                     }
                 ) {
                     Text(
-                        text = when {
-                            task?.status == DownloadStatus.QUEUED -> "Kuyrukta…"
-                            task?.status == DownloadStatus.DOWNLOADING -> "İndiriliyor…"
-                            task?.status == DownloadStatus.DONE -> "Kur"
-                            task?.status == DownloadStatus.FAILED -> "Tekrar dene"
-                            installed == null -> "Kur"
-                            update -> "Güncelle"
-                            else -> "Tekrar Kur"
-                        },
+                        text = stringResource(
+                            when {
+                                task?.status == DownloadStatus.QUEUED ->
+                                    R.string.queued_ellipsis
+                                task?.status == DownloadStatus.DOWNLOADING ->
+                                    R.string.downloading_ellipsis
+                                task?.status == DownloadStatus.DONE ->
+                                    R.string.action_install
+                                task?.status == DownloadStatus.FAILED ->
+                                    R.string.action_retry
+                                installed == null -> R.string.action_install
+                                update -> R.string.action_update
+                                else -> R.string.action_reinstall
+                            }
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -1652,7 +1765,9 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                 if (update && task == null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Güncelleme var: $installed → ${r.tag}",
+                        text = stringResource(
+                            R.string.update_available_detail, installed!!, r.tag
+                        ),
                         color = RaveBadgeGreen,
                         fontWeight = FontWeight.Bold
                     )
@@ -1660,7 +1775,7 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                 if (task?.status == DownloadStatus.FAILED && task.error != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "İndirme başarısız: ${task.error}",
+                        text = stringResource(R.string.download_failed_detail, task.error),
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -1678,21 +1793,21 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
                     )
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        InfoRow(Icons.Filled.Info, "Sürüm", r.tag)
-                        InfoRow(Icons.Filled.Storage, "Boyut", formatSize(r.apkSizeBytes))
+                        InfoRow(Icons.Filled.Info, stringResource(R.string.info_version), r.tag)
+                        InfoRow(Icons.Filled.Storage, stringResource(R.string.info_size), formatSize(r.apkSizeBytes))
                         if (r.publishedAt.isNotBlank()) {
-                            InfoRow(Icons.Filled.Event, "Yayın tarihi", r.publishedAt.take(10))
+                            InfoRow(Icons.Filled.Event, stringResource(R.string.info_release_date), r.publishedAt.take(10))
                         }
-                        InfoRow(Icons.Filled.Category, "Kategori", app.category)
-                        InfoRow(Icons.Filled.Code, "Repo", app.id)
-                        InfoRow(Icons.Filled.Terminal, "Dosya", r.apkName)
+                        InfoRow(Icons.Filled.Category, stringResource(R.string.info_category), categoryLabel(app.category))
+                        InfoRow(Icons.Filled.Code, stringResource(R.string.info_repo), app.id)
+                        InfoRow(Icons.Filled.Terminal, stringResource(R.string.info_file), r.apkName)
                     }
                 }
 
                 if (r.notes.isNotBlank()) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(
-                        "Sürüm notları",
+                        stringResource(R.string.release_notes),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -1708,24 +1823,24 @@ private fun DetailScreen(app: CatalogApp, onBack: () -> Unit) {
     }
 }
 
-/** Release notlarındaki ham markdown işaretlerini temizler. */
+/** Strips raw markdown markers from release notes. */
 private fun cleanMarkdown(raw: String): String {
     var text = raw
-    // Resimler ve HTML etiketleri
+    // Images and HTML tags
     text = text.replace(Regex("!\\[[^]]*]\\([^)]*\\)"), "")
     text = text.replace(Regex("<[^>]+>"), "")
-    // Linkler: [metin](url) -> metin
+    // Links: [text](url) -> text
     text = text.replace(Regex("\\[([^]]+)]\\([^)]*\\)"), "$1")
     val lines = text.lines().map { line ->
         var l = line.trimEnd()
-        l = l.replace(Regex("^\\s{0,3}#{1,6}\\s+"), "")       // başlıklar
-        l = l.replace(Regex("^\\s*>\\s?"), "")                  // alıntı
-        l = l.replace(Regex("^\\s*[-*+]\\s+"), "• ")           // liste
-        l = l.replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")      // kalın
+        l = l.replace(Regex("^\\s{0,3}#{1,6}\\s+"), "")       // headings
+        l = l.replace(Regex("^\\s*>\\s?"), "")                  // quotes
+        l = l.replace(Regex("^\\s*[-*+]\\s+"), "• ")           // lists
+        l = l.replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")      // bold
         l = l.replace(Regex("__([^_]+)__"), "$1")
-        l = l.replace(Regex("(?<!\\*)\\*([^*]+)\\*(?!\\*)"), "$1") // italik
-        l = l.replace("`", "")                                  // kod işareti
-        if (l.trim().matches(Regex("[-=*_]{3,}"))) "" else l    // yatay çizgi
+        l = l.replace(Regex("(?<!\\*)\\*([^*]+)\\*(?!\\*)"), "$1") // italic
+        l = l.replace("`", "")                                  // code ticks
+        if (l.trim().matches(Regex("[-=*_]{3,}"))) "" else l    // horizontal rules
     }
     return lines.joinToString("\n")
         .replace(Regex("\n{3,}"), "\n\n")
@@ -1750,18 +1865,17 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            Icon(Icons.Filled.ArrowBack, contentDescription = "Geri")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
         }
         Spacer(modifier = Modifier.height(20.dp))
         Text(
-            "GitHub repo linki ekle",
+            stringResource(R.string.add_repo_title),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            "Release sayfasında APK yayınlayan bir repo ekle. " +
-                "Örnek: TeamNewPipe/NewPipe veya https://github.com/TeamNewPipe/NewPipe",
+            stringResource(R.string.add_repo_desc),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(20.dp))
@@ -1771,7 +1885,7 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
                 input = it
                 error = null
             },
-            placeholder = { Text("owner/repo veya GitHub linki") },
+            placeholder = { Text(stringResource(R.string.repo_input_hint)) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -1789,7 +1903,7 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
             onClick = {
                 val parsed = CatalogStore.parseRepoInput(input)
                 if (parsed == null) {
-                    error = "Geçerli bir repo yaz: owner/repo biçiminde olmalı."
+                    error = context.getString(R.string.invalid_repo)
                 } else {
                     val (owner, repo) = parsed
                     CatalogStore.addCustom(
@@ -1799,7 +1913,8 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
                             owner = owner,
                             repo = repo,
                             category = "Eklediklerim",
-                            description = "Senin eklediğin repo.",
+                            description = "",
+                            descriptionEn = "",
                             packageName = "",
                             iconUrl = "https://raw.githubusercontent.com/$owner/$repo/HEAD/" +
                                 "fastlane/metadata/android/en-US/images/icon.png"
@@ -1809,7 +1924,7 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
                 }
             }
         ) {
-            Text("Mağazaya Ekle", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.add_to_store), fontWeight = FontWeight.Bold)
         }
         Spacer(modifier = Modifier.height(12.dp))
         OutlinedButton(
@@ -1819,13 +1934,14 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
                 .height(52.dp),
             onClick = { input = "" }
         ) {
-            Text("Temizle")
+            Text(stringResource(R.string.clear))
         }
     }
 }
 
+@Composable
 private fun formatSize(bytes: Long): String {
-    if (bytes <= 0) return "boyut bilinmiyor"
+    if (bytes <= 0) return stringResource(R.string.size_unknown)
     val mb = bytes / 1024.0 / 1024.0
     return if (mb >= 1.0) {
         String.format(Locale.US, "%.1f MB", mb)
@@ -1835,7 +1951,7 @@ private fun formatSize(bytes: Long): String {
 }
 
 /* ------------------------------------------------------------------ */
-/* İlk açılış kurulumu + Ayarlar                                       */
+/* First-run setup + Settings                                          */
 /* ------------------------------------------------------------------ */
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1845,7 +1961,10 @@ private fun ThemeModePicker(
     onChange: (Boolean) -> Unit
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        listOf(true to "Koyu", false to "Açık").forEach { (dark, label) ->
+        listOf(
+            true to R.string.theme_dark,
+            false to R.string.theme_light
+        ).forEach { (dark, labelRes) ->
             val selected = darkTheme == dark
             Surface(
                 onClick = { onChange(dark) },
@@ -1872,7 +1991,7 @@ private fun ThemeModePicker(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = label,
+                        text = stringResource(labelRes),
                         fontWeight = FontWeight.Bold,
                         color = if (selected) {
                             MaterialTheme.colorScheme.onPrimary
@@ -1914,14 +2033,14 @@ private fun AccentPicker(
                     if (selected) {
                         Icon(
                             Icons.Filled.Check,
-                            contentDescription = option.label,
+                            contentDescription = stringResource(option.labelRes),
                             tint = option.onColor
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = option.label,
+                    text = stringResource(option.labelRes),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                 )
@@ -1953,7 +2072,7 @@ private fun CategoryPicker(
                                 }
                             )
                         },
-                        label = { Text(category) },
+                        label = { Text(categoryLabel(category)) },
                         leadingIcon = {
                             Icon(
                                 categoryIcon(category),
@@ -1962,6 +2081,56 @@ private fun CategoryPicker(
                             )
                         }
                     )
+        }
+    }
+}
+
+/**
+ * Language list; each language is shown under its own name. Picking one
+ * saves it and recreates the activity, so the rest of the setup (or the
+ * settings screen) continues in the new language.
+ */
+@Composable
+private fun LanguagePicker(
+    selectedTag: String,
+    onChange: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LocaleHelper.supported.forEach { option ->
+            val selected = option.tag == selectedTag
+            Surface(
+                onClick = { if (!selected) onChange(option.tag) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = option.nativeName,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (selected) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1981,11 +2150,10 @@ private fun NotificationPermissionRow() {
         ) {
             Icon(Icons.Filled.Notifications, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("İndirme bildirimlerine izin ver")
+            Text(stringResource(R.string.allow_notifications))
         }
         Text(
-            text = "İzin vermezsen indirmeler yine arka planda sürer; " +
-                "ilerlemeyi uygulama içinde görürsün, bildirim çıkmaz.",
+            text = stringResource(R.string.notifications_off_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1998,23 +2166,25 @@ private fun NotificationPermissionRow() {
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("İndirme bildirimleri açık.")
+            Text(stringResource(R.string.notifications_on))
         }
     }
 }
 
 /**
- * İlk açılış kurulumu: hoş geldin -> tema/vurgu -> ilgi kategorileri ->
- * güncelleme tercihi. Seçimler anında önizlenir, bitince kaydedilir.
+ * First-run setup: language -> welcome -> theme/accent -> interest
+ * categories -> update preference. Choices preview instantly and are
+ * saved at the end; the language applies immediately via recreate.
  */
 @Composable
 private fun OnboardingScreen(
     initial: UserSettings,
+    onLanguageChange: (String) -> Unit,
     onPreview: (UserSettings) -> Unit,
     onFinish: (UserSettings) -> Unit
 ) {
     val context = LocalContext.current
-    var step by remember { mutableStateOf(0) }
+    var step by rememberSaveable { mutableStateOf(0) }
     var draft by remember { mutableStateOf(initial) }
     val categories = remember {
         try {
@@ -2034,9 +2204,9 @@ private fun OnboardingScreen(
             .fillMaxSize()
             .padding(24.dp)
     ) {
-        // İlerleme noktaları
+        // Progress dots
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            repeat(4) { index ->
+            repeat(5) { index ->
                 val width by animateFloatAsState(
                     targetValue = if (index == step) 28f else 10f,
                     animationSpec = tween(300),
@@ -2081,34 +2251,48 @@ private fun OnboardingScreen(
                 when (currentStep) {
                     0 -> {
                         Text(
+                            text = stringResource(R.string.language_title),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.language_subtitle),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        LanguagePicker(
+                            selectedTag = LocaleHelper.resolveTag(context),
+                            onChange = onLanguageChange
+                        )
+                    }
+                    1 -> {
+                        Text(
                             text = "RAVE STORE",
                             style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.Black
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "Hoş geldin! GitHub'da yayınlanan Android " +
-                                "uygulamalarını buradan keşfedip indirebilir, " +
-                                "güncellemelerini tek yerden takip edebilirsin.",
+                            text = stringResource(R.string.welcome_text),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         Text(
-                            text = "Başlamadan önce mağazayı sana göre ayarlayalım. " +
-                                "Bir dakikadan kısa sürer, sonra ayarlardan değiştirebilirsin.",
+                            text = stringResource(R.string.welcome_setup_text),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
-                    1 -> {
+                    2 -> {
                         Text(
-                            text = "Temanı seç",
+                            text = stringResource(R.string.choose_theme),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Seçimin anında uygulanır.",
+                            text = stringResource(R.string.theme_applies_instantly),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(24.dp))
@@ -2125,7 +2309,7 @@ private fun OnboardingScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Vurgu rengi",
+                                text = stringResource(R.string.accent_color),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -2136,16 +2320,15 @@ private fun OnboardingScreen(
                             onChange = { update(draft.copy(accent = it)) }
                         )
                     }
-                    2 -> {
+                    3 -> {
                         Text(
-                            text = "Neler ilgini çeker?",
+                            text = stringResource(R.string.interests_title),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Seçtiğin kategoriler Keşfet ekranında öne çıkar. " +
-                                "Boş da bırakabilirsin.",
+                            text = stringResource(R.string.interests_subtitle),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(24.dp))
@@ -2157,14 +2340,13 @@ private fun OnboardingScreen(
                     }
                     else -> {
                         Text(
-                            text = "Güncellemeler",
+                            text = stringResource(R.string.updates_title),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Rave Store, kurulu uygulamaların için yeni sürüm " +
-                                "var mı diye açılışta kontrol edebilir.",
+                            text = stringResource(R.string.updates_desc),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(24.dp))
@@ -2174,12 +2356,12 @@ private fun OnboardingScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Açılışta güncelleme kontrolü",
+                                    text = stringResource(R.string.startup_check),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Kapatırsan Uygulamalarım'dan elle kontrol edersin.",
+                                    text = stringResource(R.string.startup_check_desc),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2208,7 +2390,7 @@ private fun OnboardingScreen(
                 OutlinedButton(
                     shape = RoundedCornerShape(16.dp),
                     onClick = { step-- }
-                ) { Text("Geri") }
+                ) { Text(stringResource(R.string.back)) }
             } else {
                 Spacer(modifier = Modifier.width(1.dp))
             }
@@ -2216,19 +2398,21 @@ private fun OnboardingScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.height(52.dp),
                 onClick = {
-                    if (step < 3) step++ else onFinish(draft)
+                    if (step < 4) step++ else onFinish(draft)
                 }
             ) {
                 Text(
-                    text = when (step) {
-                        0 -> "Başlayalım"
-                        3 -> "Mağazayı Aç"
-                        else -> "Devam"
-                    },
+                    text = stringResource(
+                        when (step) {
+                            1 -> R.string.button_start
+                            4 -> R.string.button_open_store
+                            else -> R.string.button_continue
+                        }
+                    ),
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Icon(Icons.Filled.ArrowForward, contentDescription = null)
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
             }
         }
     }
@@ -2239,8 +2423,10 @@ private fun SettingsScreen(
     settings: UserSettings,
     categories: List<String>,
     onSettingsChange: (UserSettings) -> Unit,
+    onLanguageChange: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2255,11 +2441,11 @@ private fun SettingsScreen(
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "Geri")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
             }
             Spacer(modifier = Modifier.width(14.dp))
             Text(
-                text = "Ayarlar",
+                text = stringResource(R.string.settings),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -2267,7 +2453,21 @@ private fun SettingsScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "Tema",
+            text = stringResource(R.string.language),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        LanguagePicker(
+            selectedTag = LocaleHelper.resolveTag(context),
+            onChange = onLanguageChange
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(22.dp))
+        Text(
+            text = stringResource(R.string.theme),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
@@ -2278,7 +2478,7 @@ private fun SettingsScreen(
         )
         Spacer(modifier = Modifier.height(22.dp))
         Text(
-            text = "Vurgu rengi",
+            text = stringResource(R.string.accent_color),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
@@ -2292,13 +2492,13 @@ private fun SettingsScreen(
         HorizontalDivider()
         Spacer(modifier = Modifier.height(22.dp))
         Text(
-            text = "İlgi kategorileri",
+            text = stringResource(R.string.interest_categories),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Seçtiklerin Keşfet ekranında öne çıkar.",
+            text = stringResource(R.string.interests_settings_subtitle),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(16.dp))
@@ -2312,7 +2512,7 @@ private fun SettingsScreen(
         HorizontalDivider()
         Spacer(modifier = Modifier.height(22.dp))
         Text(
-            text = "Güncellemeler ve bildirimler",
+            text = stringResource(R.string.updates_and_notifications),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
@@ -2323,12 +2523,12 @@ private fun SettingsScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Açılışta güncelleme kontrolü",
+                    text = stringResource(R.string.startup_check),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Kapatırsan Uygulamalarım'dan elle kontrol edersin.",
+                    text = stringResource(R.string.startup_check_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2344,7 +2544,17 @@ private fun SettingsScreen(
         NotificationPermissionRow()
         Spacer(modifier = Modifier.height(32.dp))
         Text(
-            text = "Rave Store v0.3.0",
+            text = stringResource(
+                R.string.version_label,
+                remember {
+                    try {
+                        context.packageManager
+                            .getPackageInfo(context.packageName, 0).versionName ?: ""
+                    } catch (e: Exception) {
+                        ""
+                    }
+                }
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

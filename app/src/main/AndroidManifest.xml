@@ -3,15 +3,15 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Arka plan indirme: foreground service + ilerleme bildirimi.
-         Bildirim izni verilmezse indirme uygulama içi ilerlemeyle sürer. -->
+    <!-- Background downloads: foreground service + progress notification.
+         Without notification permission, progress is shown in-app. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- APK kurulum ekranını açabilmek için -->
+    <!-- To open the system install screen for a downloaded APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Katalogdaki uygulamaların kurulu olup olmadığını ve sürümünü görebilmek için.
-         Gerekçe README'de açıklandı. -->
+    <!-- To see whether catalog apps are installed, and their versions.
+         Explained in the README. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />

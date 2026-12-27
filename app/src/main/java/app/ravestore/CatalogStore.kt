@@ -5,10 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Katalog kaynağı: şimdilik assets/catalog.json (gömülü).
- * İleride aynı JSON uzaktan (örn. repo'daki raw katalog) çekilecek;
- * format aynı kalacağı için burası tek değişecek yer.
- * Kullanıcının link ile eklediği repolar SharedPreferences'ta saklanır.
+ * Catalog source: assets/catalog.json for now (bundled). If the same
+ * JSON is fetched remotely later, this is the only place that changes.
+ * Repos the user adds by link are stored in SharedPreferences.
  */
 object CatalogStore {
     private const val PREFS = "rave_store"
@@ -42,6 +41,7 @@ object CatalogStore {
                     .put("repo", a.repo)
                     .put("category", a.category)
                     .put("description", a.description)
+                    .put("descriptionEn", a.descriptionEn)
                     .put("packageName", a.packageName)
                     .put("iconUrl", a.iconUrl)
                     .put("featured", a.featured)
@@ -54,7 +54,7 @@ object CatalogStore {
             .apply()
     }
 
-    /** Gömülü katalog + kullanıcının ekledikleri (aynı repo iki kez çıkmaz). */
+    /** Bundled catalog + user additions (a repo never appears twice). */
     fun loadAll(context: Context): List<CatalogApp> {
         val bundled = loadBundled(context)
         val bundledIds = bundled.map { it.id.lowercase() }.toSet()
@@ -72,7 +72,12 @@ object CatalogStore {
                     owner = o.optString("owner"),
                     repo = o.optString("repo"),
                     category = o.optString("category", "Diğer"),
-                    description = o.optString("description"),
+                    // Older versions stored a Turkish placeholder as the
+                    // description of user-added repos; treat it as empty
+                    // so the UI shows a localized generic line instead.
+                    description = o.optString("description")
+                        .takeUnless { it == "Senin eklediğin repo." } ?: "",
+                    descriptionEn = o.optString("descriptionEn"),
                     packageName = o.optString("packageName"),
                     iconUrl = o.optString("iconUrl"),
                     featured = o.optBoolean("featured", false),
@@ -84,8 +89,8 @@ object CatalogStore {
     }
 
     /**
-     * "owner/repo", "github.com/owner/repo" veya tam URL kabul eder.
-     * Geçersizse null döner.
+     * Accepts "owner/repo", "github.com/owner/repo" or a full URL.
+     * Returns null when invalid.
      */
     fun parseRepoInput(input: String): Pair<String, String>? {
         var s = input.trim()

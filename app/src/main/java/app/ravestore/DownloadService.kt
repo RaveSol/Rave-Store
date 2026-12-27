@@ -15,9 +15,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
 /**
- * İndirme sürerken süreci ayakta tutan foreground service.
- * Asıl indirme işini DownloadManager yapar; bu servis sadece
- * bildirimi gösterir ve Android'in uygulamayı öldürmesini engeller.
+ * Foreground service that keeps the process alive while a download
+ * runs. DownloadManager does the actual work; this service only shows
+ * the notification and stops Android from killing the app.
  */
 class DownloadService : Service() {
 
@@ -27,8 +27,8 @@ class DownloadService : Service() {
         DownloadNotifications.ensureChannel(this)
         val notification = DownloadNotifications.progressNotification(
             this,
-            title = "Rave Store",
-            text = "İndirme hazırlanıyor…",
+            title = getString(R.string.app_name),
+            text = LocaleHelper.wrap(this).getString(R.string.preparing_download),
             progress = -1
         )
         try {
@@ -42,7 +42,7 @@ class DownloadService : Service() {
                 startForeground(DownloadNotifications.PROGRESS_ID, notification)
             }
         } catch (e: Exception) {
-            // Servis başlatılamazsa indirme uygulama içi ilerlemeyle sürer.
+            // If the service cannot start, the download continues in-app.
             stopSelf()
         }
         return START_NOT_STICKY
@@ -55,22 +55,24 @@ object DownloadNotifications {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val localized = LocaleHelper.wrap(context)
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "İndirmeler",
+                    localized.getString(R.string.notification_channel_name),
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "APK indirme ilerlemesi ve tamamlanma bildirimi"
+                    description =
+                        localized.getString(R.string.notification_channel_desc)
                 }
             )
         }
     }
 
-    /** Android 13+ bildirim izni var mı? Yoksa uygulama içi pop-up yine çalışır. */
+    /** Android 13+ notification permission? Without it the in-app popup still works. */
     fun canNotify(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(
@@ -117,7 +119,12 @@ object DownloadNotifications {
         if (!canNotify(context)) return
         ensureChannel(context)
         val percent = if (progress >= 0f) (progress * 100).toInt() else -1
-        val text = if (percent >= 0) "İndiriliyor: %$percent" else "İndiriliyor…"
+        val localized = LocaleHelper.wrap(context)
+        val text = if (percent >= 0) {
+            localized.getString(R.string.notification_downloading_percent, percent)
+        } else {
+            localized.getString(R.string.notification_downloading)
+        }
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(
@@ -134,13 +141,19 @@ object DownloadNotifications {
         manager.cancel(PROGRESS_ID)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("$appName indi")
-            .setContentText("Kurmak için Rave Store'u aç.")
+            .setContentTitle(
+                LocaleHelper.wrap(context)
+                    .getString(R.string.download_done_title, appName)
+            )
+            .setContentText(
+                LocaleHelper.wrap(context)
+                    .getString(R.string.notification_done_text)
+            )
             .setContentIntent(openAppIntent(context))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        // Her uygulama için ayrı bildirim kimliği
+        // A separate notification id per app
         manager.notify(2000 + (appName.hashCode() and 0x3FF), notification)
     }
 
@@ -152,8 +165,14 @@ object DownloadNotifications {
         manager.cancel(PROGRESS_ID)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("$appName indirilemedi")
-            .setContentText(error ?: "Bilinmeyen hata")
+            .setContentTitle(
+                LocaleHelper.wrap(context)
+                    .getString(R.string.download_failed_title, appName)
+            )
+            .setContentText(
+                error ?: LocaleHelper.wrap(context)
+                    .getString(R.string.unknown_error)
+            )
             .setContentIntent(openAppIntent(context))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

@@ -11,10 +11,10 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** APK indirme + sistem kurulum ekranını açma. */
+/** APK downloading plus opening the system install screen. */
 object Installer {
 
-    /** Bilinmeyen kaynaklardan kurulum izni var mı? (minSdk 26 olduğu için her zaman kontrol edilir) */
+    /** Whether installs from unknown sources are allowed (minSdk 26, so always checked). */
     fun canInstall(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.packageManager.canRequestPackageInstalls()
@@ -23,7 +23,7 @@ object Installer {
         }
     }
 
-    /** Kullanıcıyı "bilinmeyen uygulamaları kur" ayarına gönderir. */
+    /** Sends the user to the "install unknown apps" setting. */
     fun openInstallPermissionSettings(context: Context) {
         val intent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -33,8 +33,8 @@ object Installer {
     }
 
     /**
-     * APK'yı cacheDir/apks altına indirir. onProgress: 0f..1f (boyut bilinmiyorsa -1f).
-     * Ağ işi: IO thread'de çağır.
+     * Downloads the APK into cacheDir/apks. onProgress: 0f..1f
+     * (-1f when the size is unknown). Network: call on IO.
      */
     fun downloadApk(
         context: Context,
@@ -44,30 +44,30 @@ object Installer {
         onProgress: (Float) -> Unit
     ): File {
         val dir = File(context.cacheDir, "apks").apply { mkdirs() }
-        // Dosya adını güvenli hale getir
+        // Make the file name safe
         val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
             .ifBlank { "app.apk" }
         val outFile = File(dir, safeName)
         var conn = URL(downloadUrl).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
-        conn.setRequestProperty("User-Agent", "RaveStore/0.3.0 (Android)")
-        // GitHub indirme linkleri yönlendirme yapar; HttpURLConnection
-        // aynı protokolde otomatik takip eder, etmezse elle takip et.
+        conn.setRequestProperty("User-Agent", "RaveStore/0.4.0 (Android)")
+        // GitHub download links redirect; HttpURLConnection follows
+        // same-protocol redirects itself, otherwise follow manually.
         var redirects = 0
         while (conn.responseCode in 301..308 && redirects < 5) {
             val location = conn.getHeaderField("Location")
-                ?: throw Exception("İndirme yönlendirmesi bozuk.")
+                ?: throw LocalizedException(R.string.error_bad_redirect)
             conn.disconnect()
             conn = URL(location).openConnection() as HttpURLConnection
             conn.connectTimeout = 15_000
             conn.readTimeout = 30_000
-            conn.setRequestProperty("User-Agent", "RaveStore/0.3.0 (Android)")
+            conn.setRequestProperty("User-Agent", "RaveStore/0.4.0 (Android)")
             redirects++
         }
         try {
             val code = conn.responseCode
-            if (code !in 200..299) throw Exception("İndirme hatası: HTTP $code")
+            if (code !in 200..299) throw LocalizedException(R.string.error_download_http, code)
             val total = conn.contentLengthLong
             conn.inputStream.use { input ->
                 outFile.outputStream().use { output ->
@@ -75,7 +75,7 @@ object Installer {
                     var downloaded = 0L
                     while (true) {
                         if (isCancelled()) {
-                            throw kotlinx.coroutines.CancellationException("İndirme iptal edildi")
+                            throw kotlinx.coroutines.CancellationException("Download cancelled")
                         }
                         val read = input.read(buffer)
                         if (read == -1) break
@@ -86,7 +86,7 @@ object Installer {
                 }
             }
         } catch (e: Exception) {
-            // Yarım kalan dosyayı bırakma (iptal/hata)
+            // Do not leave a partial file behind (cancel/error)
             outFile.delete()
             throw e
         } finally {
@@ -95,7 +95,7 @@ object Installer {
         return outFile
     }
 
-    /** İndirilen APK için sistem kurulum ekranını açar. */
+    /** Opens the system install screen for a downloaded APK. */
     fun launchInstall(context: Context, apkFile: File) {
         val uri = FileProvider.getUriForFile(
             context,
@@ -110,7 +110,7 @@ object Installer {
         context.startActivity(intent)
     }
 
-    /** Kurulu sürüm adı; kurulu değilse veya paket bilinmiyorsa null. */
+    /** Installed version name; null if not installed or package unknown. */
     fun installedVersion(context: Context, packageName: String): String? {
         if (packageName.isBlank()) return null
         return try {
@@ -130,17 +130,17 @@ object Installer {
     }
 
     /**
-     * Basit güncelleme karşılaştırması: release etiketi (örn. "v1.2.3")
-     * kurulu sürümden farklıysa güncelleme var sayılır.
-     * Sınırı: etiket ile versionName formatı farklı projelerde yanlış
-     * pozitif verebilir; README'de not edildi.
+     * Simple update check: if the release tag (e.g. "v1.2.3") differs
+     * from the installed version, an update is assumed. Limitation:
+     * projects whose tag format differs from their versionName can
+     * show a false positive; noted in the README.
      */
     fun hasUpdate(installedVersion: String?, latestTag: String): Boolean {
         if (installedVersion == null || latestTag.isBlank()) return false
         val installed = installedVersion.trim().removePrefix("v").removePrefix("V")
         val latest = latestTag.trim().removePrefix("v").removePrefix("V")
         if (installed == latest) return false
-        // Etiket "1.2.3-beta" gibi ek içeriyorsa ana sürüm eşitse güncelleme sayma
+        // A tag like "1.2.3-beta" with the same base version is not an update
         if (latest.startsWith(installed)) return false
         return true
     }
