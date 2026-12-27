@@ -130,40 +130,20 @@ object Installer {
     }
 
     /**
-     * Update check: compare the numeric parts of the installed
-     * version and the release tag (e.g. "14.0.46-next" vs "v13.6.0"
-     * is NOT an update, the installed build is newer). Only when
-     * neither side has a usable number do we fall back to "different
-     * string means update". Limitation: projects whose tag format
-     * differs from their versionName can still confuse this; noted
-     * in the README.
+     * Update check: numeric comparison (see [Versions]), so an
+     * installed "14.0.46-next" is not offered "v13.6.0" as an
+     * update. Only when neither side has a usable number do we
+     * fall back to "different string means update".
      */
     fun hasUpdate(installedVersion: String?, latestTag: String): Boolean {
         if (installedVersion == null || latestTag.isBlank()) return false
         val installed = installedVersion.trim().removePrefix("v").removePrefix("V")
         val latest = latestTag.trim().removePrefix("v").removePrefix("V")
         if (installed == latest) return false
-        val installedParts = numericParts(installed)
-        val latestParts = numericParts(latest)
-        if (installedParts != null && latestParts != null) {
-            val size = maxOf(installedParts.size, latestParts.size)
-            for (i in 0 until size) {
-                val a = installedParts.getOrElse(i) { 0 }
-                val b = latestParts.getOrElse(i) { 0 }
-                if (b != a) return b > a
-            }
-            // Same numbers, different suffix (e.g. "-next", "-beta"):
-            // not an update.
-            return false
+        if (installed.any { it.isDigit() } && latest.any { it.isDigit() }) {
+            return Versions.isNewer(installed, latest)
         }
-        // A tag like "1.2.3-beta" with the same base version is not an update
         if (latest.startsWith(installed)) return false
         return true
-    }
-
-    /** First dotted number in a version string, e.g. "v1.2.3-beta" -> [1,2,3]. */
-    private fun numericParts(version: String): List<Int>? {
-        val match = Regex("""\d+(?:\.\d+)+|\d+""").find(version) ?: return null
-        return match.value.split('.').map { it.toIntOrNull() ?: return null }
     }
 }
