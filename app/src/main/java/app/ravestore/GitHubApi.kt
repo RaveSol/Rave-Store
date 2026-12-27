@@ -33,9 +33,6 @@ import java.util.Locale
  */
 object GitHubApi {
 
-    /** optString returns "null" for JSON null on Android. */
-    private fun JSONObject.str(key: String) = if (isNull(key)) "" else optString(key)
-
     private const val USER_AGENT = "RaveStore/0.8.0 (Android)"
     private const val HOUR = 60L * 60 * 1000
     private const val DAY = 24 * HOUR
@@ -217,7 +214,7 @@ object GitHubApi {
                 etag = json.optString("etag").takeIf { it.isNotBlank() },
                 fetchedAt = json.optLong("fetchedAt"),
                 status = json.optInt("status"),
-                body = if (json.isNull("body")) null else json.str("body")
+                body = if (json.isNull("body")) null else json.optString("body")
             )
         } catch (e: Exception) {
             null
@@ -458,9 +455,9 @@ object GitHubApi {
             ?: throw LocalizedException(R.string.error_no_apk)
         return ReleaseInfo(
             tag = json.optString("tag_name"),
-            name = json.str("name"),
+            name = json.optString("name"),
             publishedAt = json.optString("published_at"),
-            notes = json.str("body"),
+            notes = json.optString("body"),
             apkName = apk.first,
             apkSizeBytes = apk.second,
             downloadUrl = apk.third,
@@ -491,15 +488,15 @@ object GitHubApi {
             options.add(
                 ReleaseOption(
                     tag = json.optString("tag_name"),
-                    name = json.str("name"),
+                    name = json.optString("name"),
                     publishedAt = json.optString("published_at"),
                     prerelease = json.optBoolean("prerelease", false),
                     release = apk?.let {
                         ReleaseInfo(
                             tag = json.optString("tag_name"),
-                            name = json.str("name"),
+                            name = json.optString("name"),
                             publishedAt = json.optString("published_at"),
-                            notes = json.str("body"),
+                            notes = json.optString("body"),
                             apkName = it.first,
                             apkSizeBytes = it.second,
                             downloadUrl = it.third,
@@ -564,7 +561,7 @@ object GitHubApi {
                 val named = mutableListOf<Pair<String, String>>()
                 for (i in 0 until array.length()) {
                     val item = array.getJSONObject(i)
-                    val name = item.str("name")
+                    val name = item.optString("name")
                     val lower = name.lowercase()
                     if (lower.endsWith(".png") || lower.endsWith(".jpg") ||
                         lower.endsWith(".jpeg") || lower.endsWith(".webp")
@@ -596,23 +593,15 @@ object GitHubApi {
         val candidates = mutableListOf<Candidate>()
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
-            val name = a.str("name")
+            val name = a.optString("name")
             val lower = name.lowercase()
             if (!lower.endsWith(".apk")) continue
             if ("debug" in lower) continue
-            val abi = when {
-                "arm64" in lower || "aarch64" in lower -> "arm64-v8a"
-                "armeabi" in lower || "armv7" in lower -> "armeabi-v7a"
-                "x86_64" in lower || "x64" in lower -> "x86_64"
-                "x86" in lower -> "x86"
-                else -> null
-            }
-            val score = if (abi == null) {
-                if ("universal" in lower) 90 else 50
-            } else {
-                val rank = android.os.Build.SUPPORTED_ABIS.indexOf(abi)
-                if (rank < 0) continue
-                100 - rank
+            val score = when {
+                "arm64" in lower -> 100
+                "universal" in lower -> 90
+                "armeabi" in lower || "x86" in lower -> 10
+                else -> 50
             }
             candidates.add(
                 Candidate(
@@ -675,15 +664,15 @@ object GitHubApi {
                 if (item.optBoolean("archived", false)) continue
                 val ownerObj = item.optJSONObject("owner") ?: continue
                 val owner = ownerObj.optString("login")
-                val repo = item.str("name")
+                val repo = item.optString("name")
                 if (owner.isBlank() || repo.isBlank()) continue
                 results.add(
                     GitHubRepoResult(
                         owner = owner,
                         repo = repo,
-                        description = item.str("description"),
+                        description = item.optString("description"),
                         stars = item.optInt("stargazers_count"),
-                        language = item.str("language"),
+                        language = item.optString("language"),
                         avatarUrl = ownerObj.optString("avatar_url")
                     )
                 )

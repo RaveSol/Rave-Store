@@ -202,20 +202,6 @@ import java.util.Locale
  */
 private val RaveBadgeGreen = Color(0xFF9BE15D)
 
-@Composable
-private fun rememberResumeCount(): Int {
-    val activity = LocalContext.current as ComponentActivity
-    var count by remember { mutableStateOf(0) }
-    androidx.compose.runtime.DisposableEffect(activity) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) count++
-        }
-        activity.lifecycle.addObserver(observer)
-        onDispose { activity.lifecycle.removeObserver(observer) }
-    }
-    return count
-}
-
 private fun raveColorScheme(settings: UserSettings): ColorScheme {
     val accent = settings.accent
     return if (settings.darkTheme) {
@@ -560,11 +546,10 @@ private fun RaveStoreApp(
     // (This used to run 38 PackageManager IPC calls on the main
     // thread on every tab switch, because `tab` was a remember key.)
     var installedRefresh by remember { mutableStateOf(0) }
-    val resumes = rememberResumeCount()
     var installedApps by remember {
         mutableStateOf<List<Pair<CatalogApp, String>>>(emptyList())
     }
-    LaunchedEffect(apps, installedRefresh, resumes) {
+    LaunchedEffect(apps, installedRefresh) {
         if (apps.isEmpty()) return@LaunchedEffect
         installedApps = withContext(Dispatchers.IO) {
             apps.mapNotNull { app ->
@@ -668,7 +653,7 @@ private fun RaveStoreApp(
         val r = updateResults[app.id]
         r != null && Installer.hasUpdate(version, r.tag)
     }
-    val updateIds = remember(installedApps, updateResults.toMap()) {
+    val updateIds = remember(installedApps, updateResults.size) {
         installedApps.filter { (app, version) ->
             val r = updateResults[app.id]
             r != null && Installer.hasUpdate(version, r.tag)
@@ -2049,7 +2034,6 @@ private fun SearchScreen(
         val current = githubPage ?: return
         if (githubLoadingMore || !current.hasMore) return
         githubLoadingMore = true
-        val asked = githubQuery
         scope.launch {
             try {
                 val next = withContext(Dispatchers.IO) {
@@ -2058,10 +2042,6 @@ private fun SearchScreen(
                         page = current.page + 1,
                         effectiveQuery = current.effectiveQuery
                     )
-                }
-                if (asked != query.trim()) {
-                    githubLoadingMore = false
-                    return@launch
                 }
                 githubPage = next
                 val known = githubResults.map { it.id.lowercase() }.toSet()
@@ -2750,13 +2730,10 @@ private fun DetailScreen(
     var releasesError by remember(app.id) { mutableStateOf<String?>(null) }
     // Full-screen screenshot index, null = gallery closed
     var fullscreenShot by remember(app.id) { mutableStateOf<Int?>(null) }
-    val resumes = rememberResumeCount()
-    val installed = remember(app.id, resumes) { Installer.installedVersion(context, app.packageName) }
+    val installed = remember(app.id) { Installer.installedVersion(context, app.packageName) }
     // Download state is app-wide; it survives going back and returning.
     val tasks by DownloadManager.tasks.collectAsState()
-    // A finished download only counts for the version now selected.
     val task = tasks.firstOrNull { it.id == app.id }
-        ?.takeIf { it.isActive || it.release.downloadUrl == release?.downloadUrl }
 
     val detailScrollState = rememberScrollState()
     LaunchedEffect(app.id) {
