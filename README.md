@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
-  <img src="https://img.shields.io/badge/version-0.8.4-white?style=flat-square" alt="Version 0.8.2">
+  <img src="https://img.shields.io/badge/version-0.8.5-white?style=flat-square" alt="Version 0.8.2">
   <img src="https://img.shields.io/badge/languages-10-blue?style=flat-square" alt="10 languages">
   <img src="https://img.shields.io/github/last-commit/RaveSol/Rave-Store?style=flat-square&color=8b5cf6" alt="Last commit">
 </p>

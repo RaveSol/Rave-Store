@@ -267,7 +267,7 @@ object GitHubApi {
         // Optional user token: stored only on this device, sent only
         // to api.github.com, never logged or exported.
         val token = appContext?.let { SettingsStore.loadGitHubToken(it) }
-        if (!token.isNullOrBlank()) {
+        if (!token.isNullOrBlank() && url.startsWith("https://api.github.com/")) {
             conn.setRequestProperty("Authorization", "Bearer $token")
         }
         return conn
@@ -287,7 +287,8 @@ object GitHubApi {
         url: String,
         ttlMillis: Long,
         forceRefresh: Boolean = false,
-        search: Boolean = false
+        search: Boolean = false,
+        web: Boolean = false
     ): ApiResponse {
         val cached = readCache(url)
         val now = System.currentTimeMillis()
@@ -297,7 +298,8 @@ object GitHubApi {
             return ApiResponse(cached.status, cached.body, stale = false)
         }
         // Known-exhausted budget: do not even ask until the reset.
-        if (budgetExhausted(search)) {
+        // Web (github.com) requests are not on the API meter.
+        if (!web && budgetExhausted(search)) {
             if (cached != null) {
                 return ApiResponse(cached.status, cached.body, stale = true)
             }
@@ -440,6 +442,22 @@ object GitHubApi {
         repo: String,
         forceRefresh: Boolean = false
     ): ReleaseInfo {
+        // Without a token the API budget is only 60/hour, so use
+        // github.com web pages instead (not on the API meter):
+        // releases/latest redirects to the newest tag, and
+        // expanded_assets lists its files. With a token the API
+        // answer is richer, so keep using it.
+        if (!hasToken()) {
+            try {
+                return fetchLatestReleaseWeb(owner, repo, forceRefresh)
+            } catch (e: LocalizedException) {
+                if (e.messageRes == R.string.error_no_release ||
+                    e.messageRes == R.string.error_no_apk ||
+                    e.messageRes == R.string.error_no_files
+                ) throw e
+                // Web path hiccup: fall through to the API.
+            }
+        }
         val response = get(
             "https://api.github.com/repos/$owner/$repo/releases/latest",
             TTL_RELEASE,
@@ -464,6 +482,139 @@ object GitHubApi {
             stale = response.stale
         )
     }
+
+
+    private fun hasToken(): Boolean =
+        !appContext?.let { SettingsStore.loadGitHubToken(it) }.isNullOrBlank()
+
+    /**
+     * Latest release via github.com web pages, no API quota used.
+     * Notes/date come from the releases Atom feed when available.
+     */
+    private fun fetchLatestReleaseWeb(
+        owner: String,
+        repo: String,
+        forceRefresh: Boolean
+    ): ReleaseInfo {
+        // 1) Newest tag from the redirect, without following it.
+        val conn = URL("https://github.com/$owner/$repo/releases/latest")
+            .openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 15_000
+        conn.setRequestProperty("User-Agent", USER_AGENT)
+        val tag = try {
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location") ?: ""
+            when {
+                code == 404 -> throw LocalizedException(R.string.error_no_release)
+                code in 300..399 && "/releases/tag/" in location ->
+                    location.substringAfter("/releases/tag/")
+                        .substringBefore('?').substringBefore('#')
+                        .let { java.net.URLDecoder.decode(it, "UTF-8") }
+                else -> throw LocalizedException(R.string.error_network)
+            }
+        } catch (e: IOException) {
+            throw LocalizedException(R.string.error_network)
+        } finally {
+            conn.disconnect()
+        }
+        if (tag.isBlank()) throw LocalizedException(R.string.error_no_release)
+
+        // 2) File list from expanded_assets (cached like API calls).
+        val encodedTag = URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+        val assetsResponse = get(
+            "https://github.com/$owner/$repo/releases/expanded_assets/$encodedTag",
+            TTL_RELEASE,
+            forceRefresh,
+            web = true
+        )
+        val html = assetsResponse.body
+            ?: throw LocalizedException(R.string.error_no_files)
+        val candidates = mutableListOf<Triple<String, Long, String>>()
+        val linkRegex = Regex(
+            """href="(/[^"]+/releases/download/[^"]+\.apk)"""",
+            RegexOption.IGNORE_CASE
+        )
+        for (match in linkRegex.findAll(html)) {
+            val path = match.groupValues[1]
+            val name = java.net.URLDecoder.decode(
+                path.substringAfterLast('/'), "UTF-8"
+            )
+            // Size text follows the link in the same row.
+            val tail = html.substring(
+                match.range.last,
+                minOf(html.length, match.range.last + 2000)
+            )
+            val sizeMatch = Regex(""">([0-9]+(?:\.[0-9]+)?)\s*(KB|MB|GB)<""")
+                .find(tail)
+            val size = if (sizeMatch != null) {
+                val value = sizeMatch.groupValues[1].toDoubleOrNull() ?: 0.0
+                val mult = when (sizeMatch.groupValues[2]) {
+                    "GB" -> 1024.0 * 1024 * 1024
+                    "MB" -> 1024.0 * 1024
+                    else -> 1024.0
+                }
+                (value * mult).toLong()
+            } else 0L
+            candidates.add(Triple(name, size, "https://github.com$path"))
+        }
+        if (candidates.isEmpty()) {
+            throw LocalizedException(R.string.error_no_apk)
+        }
+        val apk = pickApkFrom(candidates)
+            ?: throw LocalizedException(R.string.error_no_apk)
+
+        // 3) Notes + date from the Atom feed (best effort).
+        var notes = ""
+        var publishedAt = ""
+        var name = tag
+        try {
+            val feed = get(
+                "https://github.com/$owner/$repo/releases.atom",
+                TTL_RELEASE,
+                forceRefresh,
+                web = true
+            ).body
+            if (feed != null) {
+                val entry = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(feed)
+                    .firstOrNull { "/releases/tag/$encodedTag" in it.value || tag in it.value }
+                if (entry != null) {
+                    val e = entry.value
+                    Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+                        .find(e)?.groupValues?.get(1)?.let { name = unescapeHtml(it.trim()) }
+                    Regex("<updated>(.*?)</updated>")
+                        .find(e)?.groupValues?.get(1)?.let { publishedAt = it.trim() }
+                    Regex("<content[^>]*>(.*?)</content>", RegexOption.DOT_MATCHES_ALL)
+                        .find(e)?.groupValues?.get(1)?.let {
+                            notes = unescapeHtml(it)
+                                .replace(Regex("<br\\s*/?>"), "\n")
+                                .replace(Regex("</p>"), "\n\n")
+                                .replace(Regex("<[^>]+>"), "")
+                                .trim()
+                        }
+                }
+            }
+        } catch (e: Exception) {
+            // Notes are optional; the download still works.
+        }
+        return ReleaseInfo(
+            tag = tag,
+            name = name,
+            publishedAt = publishedAt,
+            notes = notes,
+            apkName = apk.first,
+            apkSizeBytes = apk.second,
+            downloadUrl = apk.third,
+            stale = assetsResponse.stale
+        )
+    }
+
+    private fun unescapeHtml(text: String): String = text
+        .replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'")
+        .replace("&amp;", "&")
 
     /**
      * Recent releases for the version picker, newest first. Versions
@@ -615,31 +766,38 @@ object GitHubApi {
      * no-ABI > the rest. Returns (file name, size, download URL).
      */
     private fun pickApk(assets: org.json.JSONArray): Triple<String, Long, String>? {
-        data class Candidate(val name: String, val size: Long, val url: String, val score: Int)
-        val candidates = mutableListOf<Candidate>()
+        val candidates = mutableListOf<Triple<String, Long, String>>()
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
-            val name = a.optString("name")
+            candidates.add(
+                Triple(
+                    a.optString("name"),
+                    a.optLong("size"),
+                    a.optString("browser_download_url")
+                )
+            )
+        }
+        return pickApkFrom(candidates)
+    }
+
+    private fun pickApkFrom(
+        assets: List<Triple<String, Long, String>>
+    ): Triple<String, Long, String>? {
+        fun score(name: String): Int {
             val lower = name.lowercase()
-            if (!lower.endsWith(".apk")) continue
-            if ("debug" in lower) continue
-            val score = when {
+            return when {
                 "arm64" in lower -> 100
                 "universal" in lower -> 90
                 "armeabi" in lower || "x86" in lower -> 10
                 else -> 50
             }
-            candidates.add(
-                Candidate(
-                    name = name,
-                    size = a.optLong("size"),
-                    url = a.optString("browser_download_url"),
-                    score = score
-                )
-            )
         }
-        val best = candidates.maxByOrNull { it.score } ?: return null
-        return Triple(best.name, best.size, best.url)
+        return assets
+            .filter {
+                it.first.lowercase().endsWith(".apk") &&
+                    "debug" !in it.first.lowercase()
+            }
+            .maxByOrNull { score(it.first) }
     }
 
     /**
