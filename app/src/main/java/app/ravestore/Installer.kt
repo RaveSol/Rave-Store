@@ -40,6 +40,7 @@ object Installer {
         context: Context,
         downloadUrl: String,
         fileName: String,
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float) -> Unit
     ): File {
         val dir = File(context.cacheDir, "apks").apply { mkdirs() }
@@ -50,7 +51,7 @@ object Installer {
         var conn = URL(downloadUrl).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
-        conn.setRequestProperty("User-Agent", "RaveStore/0.2.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.3.0 (Android)")
         // GitHub indirme linkleri yönlendirme yapar; HttpURLConnection
         // aynı protokolde otomatik takip eder, etmezse elle takip et.
         var redirects = 0
@@ -61,7 +62,7 @@ object Installer {
             conn = URL(location).openConnection() as HttpURLConnection
             conn.connectTimeout = 15_000
             conn.readTimeout = 30_000
-            conn.setRequestProperty("User-Agent", "RaveStore/0.2.0 (Android)")
+            conn.setRequestProperty("User-Agent", "RaveStore/0.3.0 (Android)")
             redirects++
         }
         try {
@@ -73,6 +74,9 @@ object Installer {
                     val buffer = ByteArray(64 * 1024)
                     var downloaded = 0L
                     while (true) {
+                        if (isCancelled()) {
+                            throw kotlinx.coroutines.CancellationException("İndirme iptal edildi")
+                        }
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
@@ -81,6 +85,10 @@ object Installer {
                     }
                 }
             }
+        } catch (e: Exception) {
+            // Yarım kalan dosyayı bırakma (iptal/hata)
+            outFile.delete()
+            throw e
         } finally {
             conn.disconnect()
         }

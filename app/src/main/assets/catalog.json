@@ -8,7 +8,7 @@
       "category": "Araçlar",
       "description": "GitHub gibi kaynaklardan uygulama kurup güncellemelerini takip eder.",
       "packageName": "dev.imranr.obtainium",
-      "iconUrl": "https://raw.githubusercontent.com/ImranR98/Obtainium/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/icon.png",
       "featured": true,
       "popular": false
     },
@@ -96,7 +96,7 @@
       "category": "Güvenlik",
       "description": "İki faktörlü doğrulama (2FA) kodları için güvenli kasa.",
       "packageName": "com.beemdevelopment.aegis",
-      "iconUrl": "https://raw.githubusercontent.com/beemdevelopment/Aegis/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "iconUrl": "https://raw.githubusercontent.com/beemdevelopment/Aegis/master/metadata/en-US/images/icon.png",
       "featured": false,
       "popular": false
     },
@@ -172,7 +172,7 @@
       "repo": "Feeder",
       "category": "Haber",
       "description": "Çevrimdışı okuma destekli RSS okuyucu.",
-      "packageName": "",
+      "packageName": "com.nononsenseapps.feeder",
       "iconUrl": "https://raw.githubusercontent.com/spacecowboy/Feeder/HEAD/fastlane/metadata/android/en-US/images/icon.png",
       "featured": false,
       "popular": false
@@ -190,12 +190,12 @@
     },
     {
       "name": "Metrolist",
-      "owner": "mostafaalagamy",
+      "owner": "MetrolistGroup",
       "repo": "Metrolist",
       "category": "Medya",
       "description": "YouTube Music için açık kaynak istemci.",
-      "packageName": "",
-      "iconUrl": "https://raw.githubusercontent.com/mostafaalagamy/Metrolist/HEAD/fastlane/metadata/android/en-US/images/icon.png",
+      "packageName": "com.metrolist.music",
+      "iconUrl": "https://raw.githubusercontent.com/MetrolistGroup/Metrolist/HEAD/fastlane/metadata/android/en-US/images/icon.png",
       "featured": false,
       "popular": false
     },
@@ -216,7 +216,7 @@
       "repo": "thunderbird-android",
       "category": "İletişim",
       "description": "Mozilla'nın açık kaynak e-posta uygulaması (K-9 tabanlı).",
-      "packageName": "",
+      "packageName": "net.thunderbird.android",
       "iconUrl": "https://raw.githubusercontent.com/thunderbird/thunderbird-android/HEAD/fastlane/metadata/android/en-US/images/icon.png",
       "featured": false,
       "popular": false

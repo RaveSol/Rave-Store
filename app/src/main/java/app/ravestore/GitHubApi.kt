@@ -21,7 +21,7 @@ object GitHubApi {
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
         conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("User-Agent", "RaveStore/0.2.0 (Android)")
+        conn.setRequestProperty("User-Agent", "RaveStore/0.3.0 (Android)")
         try {
             val code = conn.responseCode
             if (code == 404) throw ApiException("Bu repo için yayınlanmış release bulunamadı.")
