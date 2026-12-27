@@ -260,4 +260,8 @@
         <item quantity="other">%1$d uygulama %2$s sonrasında tekrar kontrol edilecek (GitHub sınırı).</item>
     </plurals>
     <string name="show_less">Daha az göster</string>
+    <string name="self_update_title">Güncelleme var</string>
+    <string name="self_update_text">Rave Store %1$s çıktı. Şimdi indirip kuralım mı?</string>
+    <string name="self_update_now">Güncelle</string>
+    <string name="self_update_later">Sonra</string>
 </resources>

@@ -12,8 +12,23 @@ android {
         applicationId = "app.ravestore"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.8.5"
+        versionCode = 14
+        versionName = "1.0.0"
+    }
+
+    // Release signing from CI secrets (KEYSTORE_FILE etc. set by
+    // the workflow). Without them the debug key is used, so local
+    // and fork builds still work.
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("KEYSTORE_FILE")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -32,6 +47,9 @@ android {
             )
         }
         release {
+            if (!System.getenv("KEYSTORE_FILE").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

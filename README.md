@@ -4,7 +4,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
-  <img src="https://img.shields.io/badge/version-0.8.5-white?style=flat-square" alt="Version 0.8.2">
+  <img src="https://img.shields.io/badge/version-1.0.0-white?style=flat-square" alt="Version 0.8.2">
   <img src="https://img.shields.io/badge/languages-10-blue?style=flat-square" alt="10 languages">
   <img src="https://img.shields.io/github/last-commit/RaveSol/Rave-Store?style=flat-square&color=8b5cf6" alt="Last commit">
 </p>
@@ -15,7 +15,7 @@ installing them one by one. Rave Store does that in one place: browse
 a catalog of GitHub apps, install them, and get told when a new
 version is out.
 
-Still early (v0.8), so expect rough edges.
+Still early, so expect rough edges.
 
 ## Screenshots
 
@@ -49,18 +49,12 @@ Still early (v0.8), so expect rough edges.
 
 ## Install
 
-No store release yet — grab the APK from CI:
-
-1. Open the [Actions tab](https://github.com/RaveSol/Rave-Store/actions)
-   and pick the latest successful run.
-2. Download the `rave-store-debug` artifact and unzip it.
-3. Install the APK (Android 8.0+). You'll need to allow installs
-   from your browser/file manager, and Rave Store needs the same
-   permission to install apps for you.
-
-The artifact name is historical: it's an optimized, minified build
-signed with the debug key, so it runs at release speed and installs
-over previous builds.
+Download the APK from the
+[latest release](https://github.com/RaveSol/Rave-Store/releases/latest)
+and install it (Android 8.0+). You'll need to allow installs from
+your browser/file manager, and Rave Store needs the same
+permission to install apps for you. Rave Store checks for its own
+updates on launch.
 
 ## Build from source
 

@@ -469,6 +469,55 @@ private fun RaveStoreApp(
     val collection = Collection.entries.firstOrNull { it.name == collectionName }
 
     LaunchedEffect(Unit) { DownloadManager.init(context) }
+
+    // Self-update: check our own repo's latest release once per
+    // launch (web path, no API quota) and offer the download.
+    var selfUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
+    LaunchedEffect(Unit) {
+        try {
+            val current = context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName ?: ""
+            val latest = withContext(Dispatchers.IO) {
+                GitHubApi.fetchLatestRelease("RaveSol", "Rave-Store")
+            }
+            if (Versions.isNewer(current, latest.tag)) {
+                selfUpdate = latest
+            }
+        } catch (e: Exception) {
+            // No release yet or offline: stay quiet.
+        }
+    }
+    selfUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { selfUpdate = null },
+            title = { Text(stringResource(R.string.self_update_title)) },
+            text = {
+                Text(stringResource(R.string.self_update_text, update.tag))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    DownloadManager.enqueue(
+                        context,
+                        CatalogApp(
+                            name = "Rave Store",
+                            owner = "RaveSol",
+                            repo = "Rave-Store",
+                            category = "Araçlar",
+                            description = "",
+                            packageName = context.packageName
+                        ),
+                        update
+                    )
+                    selfUpdate = null
+                }) { Text(stringResource(R.string.self_update_now)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { selfUpdate = null }) {
+                    Text(stringResource(R.string.self_update_later))
+                }
+            }
+        )
+    }
     var searchCategory by rememberSaveable { mutableStateOf("Tümü") }
     var catalogVersion by remember { mutableStateOf(0) }
 
