@@ -2299,7 +2299,7 @@ private fun SettingsScreen(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = "Seçtiklerin Keşfet ekranında öne çıkar.",
-            style = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(16.dp))
         CategoryPicker(
