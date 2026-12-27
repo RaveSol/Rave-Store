@@ -265,5 +265,6 @@
         <item quantity="one">%1$d ऐप %2$s के बाद फिर जाँचा जाएगा (GitHub सीमा)।</item>
         <item quantity="other">%1$d ऐप %2$s के बाद फिर जाँचे जाएँगे (GitHub सीमा)।</item>
     </plurals>
+    <string name="error_wrong_apk">यह APK अमान्य है या किसी दूसरे ऐप का है।</string>
     <string name="show_less">कम दिखाएं</string>
 </resources>

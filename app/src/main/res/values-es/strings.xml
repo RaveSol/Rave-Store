@@ -265,5 +265,6 @@
         <item quantity="one">%1$d aplicación se volverá a comprobar después de las %2$s (límite de GitHub).</item>
         <item quantity="other">%1$d aplicaciones se volverán a comprobar después de las %2$s (límite de GitHub).</item>
     </plurals>
+    <string name="error_wrong_apk">Este APK no es válido o pertenece a otra app.</string>
     <string name="show_less">Mostrar menos</string>
 </resources>

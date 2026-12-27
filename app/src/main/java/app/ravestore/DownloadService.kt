@@ -21,6 +21,15 @@ import androidx.core.content.ContextCompat
  */
 class DownloadService : Service() {
 
+    companion object {
+        @Volatile
+        var pending = false
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -45,6 +54,8 @@ class DownloadService : Service() {
             // If the service cannot start, the download continues in-app.
             stopSelf()
         }
+        pending = false
+        if (DownloadManager.tasks.value.none { it.isActive }) stopSelf()
         return START_NOT_STICKY
     }
 }
