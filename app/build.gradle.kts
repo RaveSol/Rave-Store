@@ -16,6 +16,17 @@ android {
         versionName = "0.8.1"
     }
 
+    // A fixed key from CI secrets, so new builds install over old ones.
+    val keystore = System.getenv("KEYSTORE_FILE")
+    if (!keystore.isNullOrBlank()) {
+        signingConfigs.getByName("debug") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         // The CI artifact is the debug build type (assembleDebug), but
         // a debuggable Compose build is noticeably slower, so the
@@ -58,6 +69,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

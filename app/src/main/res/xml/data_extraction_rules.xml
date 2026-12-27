@@ -1,0 +1,4 @@
+<data-extraction-rules>
+    <cloud-backup><exclude domain="sharedpref" path="rave_secret.xml" /></cloud-backup>
+    <device-transfer><exclude domain="sharedpref" path="rave_secret.xml" /></device-transfer>
+</data-extraction-rules>

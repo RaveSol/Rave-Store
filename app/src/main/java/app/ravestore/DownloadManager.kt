@@ -28,7 +28,9 @@ data class DownloadTask(
     /** 0f..1f; -1f when the size is unknown. */
     val progress: Float = -1f,
     val filePath: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    /** Unique per attempt, so a cancelled download cannot touch a newer one. */
+    val attempt: Long = System.nanoTime()
 ) {
     val id: String get() = app.id
     val isActive: Boolean
@@ -69,7 +71,6 @@ object DownloadManager {
 
     private var appContext: Context? = null
     private var processorJob: Job? = null
-    private val cancelledIds = mutableSetOf<String>()
 
     /** Loads persisted history once; safe to call from any screen. */
     fun init(context: Context) {
@@ -86,10 +87,11 @@ object DownloadManager {
         init(context)
         synchronized(lock) {
             val existing = _tasks.value.firstOrNull { it.id == app.id }
-            if (existing != null && (existing.isActive || existing.status == DownloadStatus.DONE)) {
+            if (existing != null && (existing.isActive ||
+                    (existing.status == DownloadStatus.DONE &&
+                        existing.release.downloadUrl == release.downloadUrl))) {
                 return
             }
-            cancelledIds.remove(app.id)
             _tasks.value = _tasks.value.filterNot { it.id == app.id } +
                 DownloadTask(app = app, release = release)
         }
@@ -107,7 +109,6 @@ object DownloadManager {
     /** Cancels an active/queued download, or dismisses a finished/failed one. */
     fun cancelOrDismiss(taskId: String) {
         synchronized(lock) {
-            cancelledIds.add(taskId)
             _tasks.value = _tasks.value.filterNot { it.id == taskId }
         }
         if (_tasks.value.none { it.isActive }) {
@@ -201,9 +202,9 @@ object DownloadManager {
     }
 
 
-    private fun update(taskId: String, transform: (DownloadTask) -> DownloadTask) {
+    private fun update(attempt: Long, transform: (DownloadTask) -> DownloadTask) {
         synchronized(lock) {
-            _tasks.value = _tasks.value.map { if (it.id == taskId) transform(it) else it }
+            _tasks.value = _tasks.value.map { if (it.attempt == attempt) transform(it) else it }
         }
     }
 
@@ -227,7 +228,7 @@ object DownloadManager {
             } ?: break
             val context = appContext ?: break
 
-            update(next.id) {
+            update(next.attempt) {
                 it.copy(status = DownloadStatus.DOWNLOADING, progress = -1f, error = null)
             }
             startService(context)
@@ -238,24 +239,25 @@ object DownloadManager {
                 val file: File = Installer.downloadApk(
                     context = context,
                     downloadUrl = next.release.downloadUrl,
-                    fileName = next.release.apkName,
+                    fileName = uniqueName(next),
                     isCancelled = {
-                        synchronized(lock) { next.id in cancelledIds }
+                        isCancelled(next)
                     },
                     onProgress = { p ->
                         val percent = if (p >= 0f) (p * 100).toInt() else -1
                         if (percent != lastPercent) {
                             lastPercent = percent
-                            update(next.id) { it.copy(progress = p) }
+                            update(next.attempt) { it.copy(progress = p) }
                             DownloadNotifications.showProgress(context, next.app.name, p)
                         }
                     }
                 )
-                if (synchronized(lock) { next.id in cancelledIds }) {
+                if (isCancelled(next)) {
                     file.delete()
                     continue
                 }
-                update(next.id) {
+                verify(context, file, next.app)
+                update(next.attempt) {
                     it.copy(
                         status = DownloadStatus.DONE,
                         progress = 1f,
@@ -274,9 +276,9 @@ object DownloadManager {
                 // Cancelled: the entry was already removed from the list.
                 continue
             } catch (e: Exception) {
-                if (synchronized(lock) { next.id in cancelledIds }) continue
+                if (isCancelled(next)) continue
                 val message = e.localizedMessage(context)
-                update(next.id) {
+                update(next.attempt) {
                     it.copy(status = DownloadStatus.FAILED, error = message)
                 }
                 recordHistory(
@@ -292,18 +294,43 @@ object DownloadManager {
         appContext?.let { stopService(it) }
     }
 
+    private fun isCancelled(task: DownloadTask) =
+        _tasks.value.none { it.attempt == task.attempt }
+
+    private fun uniqueName(task: DownloadTask): String {
+        val key = "${task.app.id}|${task.release.downloadUrl}"
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return "$hash.apk"
+    }
+
+    /** Rejects broken files and APKs for a different package than the catalog's. */
+    private fun verify(context: Context, file: File, app: CatalogApp) {
+        val found = context.packageManager
+            .getPackageArchiveInfo(file.absolutePath, 0)?.packageName
+        if (found == null || (app.packageName.isNotBlank() && found != app.packageName)) {
+            file.delete()
+            throw LocalizedException(R.string.error_wrong_apk)
+        }
+    }
+
     private fun startService(context: Context) {
+        DownloadService.pending = true
         try {
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, DownloadService::class.java)
             )
         } catch (e: Exception) {
+            DownloadService.pending = false
             // Background-start restriction etc.: the download continues in-app.
         }
     }
 
     private fun stopService(context: Context) {
+        // A pending service stops itself once it is in the foreground.
+        if (DownloadService.pending) return
         try {
             context.stopService(Intent(context, DownloadService::class.java))
         } catch (e: Exception) {

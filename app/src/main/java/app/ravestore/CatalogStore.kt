@@ -98,9 +98,19 @@ object CatalogStore {
      */
     fun importJson(context: Context, text: String): Set<String>? {
         return try {
+            if (text.length > 500_000) return null
             val root = JSONObject(text.trim())
+            if (root.optString("app") != "rave-store" || root.optInt("version") != 1) return null
             val custom = root.optJSONArray("customApps") ?: JSONArray()
-            parseApps(custom).forEach { addCustom(context, it) }
+            parseApps(custom).take(500)
+                .filter { parseRepoInput(it.id) == it.owner to it.repo }
+                .forEach { app ->
+                    val safe = listOf(
+                        "https://raw.githubusercontent.com/",
+                        "https://avatars.githubusercontent.com/"
+                    ).any { app.iconUrl.startsWith(it) }
+                    addCustom(context, if (safe) app else app.copy(iconUrl = ""))
+                }
             val favorites = root.optJSONArray("favorites") ?: JSONArray()
             val ids = mutableSetOf<String>()
             for (i in 0 until favorites.length()) {

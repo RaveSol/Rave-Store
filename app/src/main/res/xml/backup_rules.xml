@@ -1,0 +1,3 @@
+<full-backup-content>
+    <exclude domain="sharedpref" path="rave_secret.xml" />
+</full-backup-content>
