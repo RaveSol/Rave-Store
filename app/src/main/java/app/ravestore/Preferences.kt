@@ -49,6 +49,7 @@ enum class UpdateFrequency { STARTUP, DAILY, OFF }
  */
 object SettingsStore {
     private const val PREFS = "rave_store"
+    private const val SECRET_PREFS = "rave_secret"
     private const val KEY_ONBOARDING = "onboarding_done_v3"
     private const val KEY_LANGUAGE = "language"
     private const val KEY_DARK = "dark_theme"
@@ -116,14 +117,24 @@ object SettingsStore {
      * included in the export JSON, and is only ever sent to
      * api.github.com as an Authorization header.
      */
-    fun loadGitHubToken(context: Context): String? =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_GITHUB_TOKEN, null)
-            ?.takeIf { it.isNotBlank() }
+    fun loadGitHubToken(context: Context): String? {
+        val secret = context.getSharedPreferences(SECRET_PREFS, Context.MODE_PRIVATE)
+        secret.getString(KEY_GITHUB_TOKEN, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        // Migrate token out of the backed-up prefs file.
+        val legacy = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val old = legacy.getString(KEY_GITHUB_TOKEN, null)?.takeIf { it.isNotBlank() }
+        if (old != null) {
+            secret.edit().putString(KEY_GITHUB_TOKEN, old).apply()
+            legacy.edit().remove(KEY_GITHUB_TOKEN).apply()
+        }
+        return old
+    }
 
     fun saveGitHubToken(context: Context, token: String?) {
-        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val editor = context.getSharedPreferences(SECRET_PREFS, Context.MODE_PRIVATE)
             .edit()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().remove(KEY_GITHUB_TOKEN).apply()
         if (token.isNullOrBlank()) {
             editor.remove(KEY_GITHUB_TOKEN)
         } else {
