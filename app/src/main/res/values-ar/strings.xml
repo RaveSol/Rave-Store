@@ -290,4 +290,5 @@
         <item quantity="other">ستتم إعادة فحص %1$d تطبيق بعد %2$s (حدّ GitHub).</item>
     </plurals>
     <string name="error_wrong_apk">ملف APK غير صالح أو يخص تطبيقًا آخر.</string>
+    <string name="show_less">عرض أقل</string>
 </resources>

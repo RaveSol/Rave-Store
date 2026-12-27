@@ -266,4 +266,5 @@
         <item quantity="other">%1$d applications seront revérifiées après %2$s (limite GitHub).</item>
     </plurals>
     <string name="error_wrong_apk">Cet APK est invalide ou appartient à une autre application.</string>
+    <string name="show_less">Afficher moins</string>
 </resources>

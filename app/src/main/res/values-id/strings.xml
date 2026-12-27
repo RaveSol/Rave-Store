@@ -260,4 +260,5 @@
         <item quantity="other">%1$d aplikasi akan diperiksa lagi setelah pukul %2$s (batas GitHub).</item>
     </plurals>
     <string name="error_wrong_apk">APK ini tidak valid atau milik aplikasi lain.</string>
+    <string name="show_less">Tampilkan lebih sedikit</string>
 </resources>

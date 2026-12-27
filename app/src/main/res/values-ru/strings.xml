@@ -278,4 +278,5 @@
         <item quantity="other">%1$d приложений будут проверены снова после %2$s (лимит GitHub).</item>
     </plurals>
     <string name="error_wrong_apk">APK повреждён или принадлежит другому приложению.</string>
+    <string name="show_less">Показать меньше</string>
 </resources>

@@ -12,8 +12,8 @@ android {
         applicationId = "app.ravestore"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.8.1"
+        versionCode = 10
+        versionName = "0.8.2"
     }
 
     // A fixed key from CI secrets, so new builds install over old ones.
