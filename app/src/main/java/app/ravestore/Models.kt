@@ -7,7 +7,10 @@ data class CatalogApp(
     val repo: String,
     val category: String,
     val description: String,
-    val packageName: String = ""
+    val packageName: String = "",
+    val iconUrl: String = "",
+    val featured: Boolean = false,
+    val popular: Boolean = false
 ) {
     val id: String get() = "$owner/$repo"
     val repoUrl: String get() = "https://github.com/$owner/$repo"

@@ -43,6 +43,9 @@ object CatalogStore {
                     .put("category", a.category)
                     .put("description", a.description)
                     .put("packageName", a.packageName)
+                    .put("iconUrl", a.iconUrl)
+                    .put("featured", a.featured)
+                    .put("popular", a.popular)
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -70,7 +73,10 @@ object CatalogStore {
                     repo = o.optString("repo"),
                     category = o.optString("category", "Diğer"),
                     description = o.optString("description"),
-                    packageName = o.optString("packageName")
+                    packageName = o.optString("packageName"),
+                    iconUrl = o.optString("iconUrl"),
+                    featured = o.optBoolean("featured", false),
+                    popular = o.optBoolean("popular", false)
                 )
             )
         }
