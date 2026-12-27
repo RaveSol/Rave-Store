@@ -116,22 +116,14 @@ object SettingsStore {
      * included in the export JSON, and is only ever sent to
      * api.github.com as an Authorization header.
      */
-    /** Separate file that the backup rules exclude; migrates the old value. */
-    private fun secrets(context: Context): android.content.SharedPreferences {
-        val secret = context.getSharedPreferences("rave_secret", Context.MODE_PRIVATE)
-        val old = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        old.getString(KEY_GITHUB_TOKEN, null)?.let {
-            secret.edit().putString(KEY_GITHUB_TOKEN, it).apply()
-            old.edit().remove(KEY_GITHUB_TOKEN).apply()
-        }
-        return secret
-    }
-
     fun loadGitHubToken(context: Context): String? =
-        secrets(context).getString(KEY_GITHUB_TOKEN, null)?.takeIf { it.isNotBlank() }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_GITHUB_TOKEN, null)
+            ?.takeIf { it.isNotBlank() }
 
     fun saveGitHubToken(context: Context, token: String?) {
-        val editor = secrets(context).edit()
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
         if (token.isNullOrBlank()) {
             editor.remove(KEY_GITHUB_TOKEN)
         } else {

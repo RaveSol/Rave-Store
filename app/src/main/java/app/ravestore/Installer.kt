@@ -83,9 +83,6 @@ object Installer {
                         downloaded += read
                         onProgress(if (total > 0) downloaded.toFloat() / total else -1f)
                     }
-                    if (total > 0 && downloaded != total) {
-                        throw LocalizedException(R.string.error_network)
-                    }
                 }
             }
         } catch (e: Exception) {
@@ -138,6 +135,13 @@ object Installer {
      * projects whose tag format differs from their versionName can
      * show a false positive; noted in the README.
      */
-    fun hasUpdate(installedVersion: String?, latestTag: String): Boolean =
-        installedVersion != null && Versions.isNewer(installedVersion, latestTag)
+    fun hasUpdate(installedVersion: String?, latestTag: String): Boolean {
+        if (installedVersion == null || latestTag.isBlank()) return false
+        val installed = installedVersion.trim().removePrefix("v").removePrefix("V")
+        val latest = latestTag.trim().removePrefix("v").removePrefix("V")
+        if (installed == latest) return false
+        // A tag like "1.2.3-beta" with the same base version is not an update
+        if (latest.startsWith(installed)) return false
+        return true
+    }
 }

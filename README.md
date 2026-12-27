@@ -17,6 +17,12 @@ version is out.
 
 Still early (v0.8), so expect rough edges.
 
+## Screenshots
+
+<p align="center">
+  <img src="assets/screenshots.svg" alt="Discover, Search and My Apps" width="100%">
+</p>
+
 ## Features
 
 - **Catalog of 86 apps** with icons, categories and descriptions.
