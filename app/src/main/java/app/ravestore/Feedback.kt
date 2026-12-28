@@ -81,9 +81,14 @@ object UiSounds {
     // Same character as the original synthesized WAVs: durations and
     // pitches matched, amplitudes already include the old playback
     // volume so loudness stays as before.
-    private val tapSound = Sound(listOf(Note(660.0, 600.0, 70)), 0.11)
-    private val tabSound = Sound(listOf(Note(540.0, 760.0, 165)), 0.11)
-    private val scrollSound = Sound(listOf(Note(1350.0, 1350.0, 28)), 0.025)
+    // Orion-Store-like character: short soft blips, direction-aware
+    // scroll glides (pitch rises scrolling up, falls scrolling down).
+    private val tapSound = Sound(listOf(Note(760.0, 620.0, 60)), 0.12)
+    private val tabSound = Sound(
+        listOf(Note(560.0, 560.0, 70), Note(840.0, 840.0, 110)), 0.11
+    )
+    private val scrollUpSound = Sound(listOf(Note(1050.0, 1500.0, 45)), 0.030)
+    private val scrollDownSound = Sound(listOf(Note(1500.0, 1050.0, 45)), 0.030)
     private val favoriteSound = Sound(
         listOf(Note(880.0, 880.0, 130), Note(1318.0, 1318.0, 150)), 0.14
     )
@@ -102,7 +107,7 @@ object UiSounds {
      */
     fun init(@Suppress("UNUSED_PARAMETER") context: Context) {
         executor.execute {
-            listOf(tapSound, tabSound, scrollSound, favoriteSound, doneSound)
+            listOf(tapSound, tabSound, scrollUpSound, scrollDownSound, favoriteSound, doneSound)
                 .forEach { it.pcm }
         }
     }
@@ -155,12 +160,15 @@ object UiSounds {
     fun favorite() = play(favoriteSound)
     fun done() = play(doneSound)
 
-    /** Very quiet tick while scrolling, at most ~9 times a second. */
-    fun scrollTick() {
+    /**
+     * Very quiet direction-aware tick while scrolling, throttled to
+     * at most ~11 times a second so fast flings stay gentle.
+     */
+    fun scrollTick(down: Boolean) {
         val now = System.currentTimeMillis()
-        if (now - lastScrollAt < 110L) return
+        if (now - lastScrollAt < 90L) return
         lastScrollAt = now
-        play(scrollSound)
+        play(if (down) scrollDownSound else scrollUpSound)
     }
 }
 

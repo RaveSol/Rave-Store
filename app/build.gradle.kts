@@ -12,8 +12,8 @@ android {
         applicationId = "app.ravestore"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.0.1"
+        versionCode = 16
+        versionName = "1.0.2"
     }
 
     // Release signing from CI secrets (KEYSTORE_FILE etc. set by

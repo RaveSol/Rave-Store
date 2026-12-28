@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -267,59 +269,62 @@ private fun Modifier.pressScale(interactionSource: MutableInteractionSource): Mo
 }
 
 /**
- * Original animated background: tiny dots drifting slowly upward on
- * pure black, gently twinkling. Drawn on a Canvas at ~20 fps with a
- * fixed set of dots, so it costs almost nothing; can be turned off
- * in Settings.
+ * Halftone dot-grid background on pure black, like the reference
+ * video: a dense grid of tiny white dots with soft dark/light
+ * waves sweeping through them. Brightness comes from three moving
+ * sine waves whose speeds are multiples of one base phase, so the
+ * animation loops seamlessly every ~18 seconds. Dots are batched
+ * into a few alpha buckets and drawn with drawPoints at ~25 fps.
  */
 @Composable
 private fun DotFieldBackground(accent: Color) {
-    val dots = remember {
-        val random = Random(20261227)
-        List(90) {
-            Dot(
-                x = random.nextFloat(),
-                y = random.nextFloat(),
-                radius = 1.2f + random.nextFloat() * 2.2f,
-                speed = 0.004f + random.nextFloat() * 0.010f,
-                phase = random.nextFloat() * 6.283f,
-                accentDot = random.nextFloat() < 0.18f
-            )
-        }
-    }
-    var time by remember { mutableStateOf(0f) }
+    var phase by remember { mutableStateOf(0f) }
     LaunchedEffect(Unit) {
         var last = System.currentTimeMillis()
         while (true) {
-            delay(50)
+            delay(40)
             val now = System.currentTimeMillis()
-            time += (now - last) / 1000f
+            // Base phase speed; wave speeds below are 1x/2x/3x of it,
+            // which is what makes the loop seamless.
+            phase = (phase + (now - last) / 1000f * 0.35f) % 6.2831855f
             last = now
         }
     }
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val t = time
-        dots.forEach { dot ->
-            val y = ((dot.y - t * dot.speed) % 1f + 1f) % 1f
-            val twinkle = 0.35f + 0.65f * (0.5f + 0.5f * sin(t * 0.9f + dot.phase))
-            drawCircle(
-                color = (if (dot.accentDot) accent else Color.White)
-                    .copy(alpha = 0.28f * twinkle),
-                radius = dot.radius,
-                center = Offset(dot.x * size.width, y * size.height)
-            )
+        val p = phase
+        val spacing = 26f
+        val buckets = Array(7) { ArrayList<Offset>() }
+        var y = spacing / 2f
+        while (y < size.height) {
+            var x = spacing / 2f
+            while (x < size.width) {
+                val wave = sin(x * 0.006f + y * 0.004f - 2f * p) +
+                    sin(y * 0.009f - 3f * p) +
+                    sin((x - y) * 0.005f + p)
+                // wave in -3..3 -> soft brightness 0..1
+                val b = ((wave / 3f) * 0.5f + 0.5f)
+                val bright = b * b * (3f - 2f * b)
+                if (bright > 0.06f) {
+                    val bucket = (bright * 6.99f).toInt().coerceIn(0, 6)
+                    buckets[bucket].add(Offset(x, y))
+                }
+                x += spacing
+            }
+            y += spacing
+        }
+        buckets.forEachIndexed { i, points ->
+            if (points.isNotEmpty()) {
+                drawPoints(
+                    points = points,
+                    pointMode = PointMode.Points,
+                    color = Color.White.copy(alpha = 0.05f + i * 0.075f),
+                    strokeWidth = 4.2f,
+                    cap = StrokeCap.Round
+                )
+            }
         }
     }
 }
-
-private data class Dot(
-    val x: Float,
-    val y: Float,
-    val radius: Float,
-    val speed: Float,
-    val phase: Float,
-    val accentDot: Boolean
-)
 
 /** Quiet scroll tick whenever a new row scrolls into view. */
 @Composable
@@ -328,8 +333,10 @@ private fun ScrollTickEffect(state: LazyListState) {
         var lastIndex = state.firstVisibleItemIndex
         snapshotFlow { state.firstVisibleItemIndex }.collect { index ->
             if (index != lastIndex) {
+                // Index growing = scrolling down, shrinking = up;
+                // each direction gets its own pitch glide.
+                UiSounds.scrollTick(down = index > lastIndex)
                 lastIndex = index
-                UiSounds.scrollTick()
             }
         }
     }
