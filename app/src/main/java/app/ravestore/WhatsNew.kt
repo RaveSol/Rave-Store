@@ -55,10 +55,14 @@ object WhatsNew {
                 "Wi-Fi QR tarayıcı: Wi-Fi QR kodunu kamerayla veya galeriden tara, şifresini gör"
             ),
             fixEn = listOf(
-                "Update checks no longer blame the GitHub limit when it is not exhausted"
+                "Update checks no longer blame the GitHub limit when it is not exhausted",
+                "Performance improvements: smoother scrolling and a lighter animated background",
+                "Smooth animated transitions when switching tabs"
             ),
             fixTr = listOf(
-                "Güncelleme kontrolleri artık sınır dolmamışken GitHub sınırını suçlamıyor"
+                "Güncelleme kontrolleri artık sınır dolmamışken GitHub sınırını suçlamıyor",
+                "Performans iyileştirmeleri: daha akıcı kaydırma ve daha hafif animasyonlu arka plan",
+                "Sekmeler arası geçişte akıcı animasyon"
             )
         ),
         notes(

@@ -40,6 +40,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -165,6 +167,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -172,6 +175,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -293,38 +298,48 @@ private fun Modifier.pressScale(interactionSource: MutableInteractionSource): Mo
 @Composable
 private fun DotFieldBackground(accent: Color) {
     var phase by remember { mutableStateOf(0f) }
+    // Frame-clock loop: aligned to vsync and automatically paused
+    // while the app is backgrounded (no frames are produced then),
+    // unlike a delay() loop which kept ticking off-screen.
     LaunchedEffect(Unit) {
-        var last = System.currentTimeMillis()
+        var lastFrame = withFrameMillis { it }
+        var lastStep = lastFrame
         while (true) {
-            delay(40)
-            val now = System.currentTimeMillis()
-            // Base phase speed; wave speeds below are 1x/2x/3x of it,
-            // which is what makes the loop seamless.
-            phase = (phase + (now - last) / 1000f * 0.35f) % 6.2831855f
-            last = now
+            withFrameMillis { frame ->
+                // ~25 fps is plenty for the slow waves.
+                if (frame - lastStep >= 40L) {
+                    phase = (phase + (frame - lastFrame) / 1000f * 0.35f) %
+                        6.2831855f
+                    lastStep = frame
+                }
+                lastFrame = frame
+            }
         }
     }
+    // Grid geometry + wave coefficients, computed once per size
+    // instead of re-deriving them for every dot on every frame.
+    val grid = remember { DotGrid() }
     Canvas(modifier = Modifier.fillMaxSize()) {
         val p = phase
-        val spacing = 26f
-        val buckets = Array(7) { ArrayList<Offset>() }
-        var y = spacing / 2f
-        while (y < size.height) {
-            var x = spacing / 2f
-            while (x < size.width) {
-                val wave = sin(x * 0.006f + y * 0.004f - 2f * p) +
-                    sin(y * 0.009f - 3f * p) +
-                    sin((x - y) * 0.005f + p)
-                // wave in -3..3 -> soft brightness 0..1
-                val b = ((wave / 3f) * 0.5f + 0.5f)
-                val bright = b * b * (3f - 2f * b)
-                if (bright > 0.06f) {
-                    val bucket = (bright * 6.99f).toInt().coerceIn(0, 6)
-                    buckets[bucket].add(Offset(x, y))
-                }
-                x += spacing
+        grid.ensure(size.width, size.height)
+        val buckets = grid.buckets
+        for (bucket in buckets) bucket.clear()
+        val xs = grid.xs
+        val ys = grid.ys
+        val waveA = grid.waveA
+        val waveB = grid.waveB
+        val waveC = grid.waveC
+        for (i in xs.indices) {
+            val wave = sin(waveA[i] - 2f * p) +
+                sin(waveB[i] - 3f * p) +
+                sin(waveC[i] + p)
+            // wave in -3..3 -> soft brightness 0..1
+            val b = (wave / 3f) * 0.5f + 0.5f
+            val bright = b * b * (3f - 2f * b)
+            if (bright > 0.06f) {
+                val bucket = (bright * 6.99f).toInt().coerceIn(0, 6)
+                buckets[bucket].add(Offset(xs[i], ys[i]))
             }
-            y += spacing
         }
         buckets.forEachIndexed { i, points ->
             if (points.isNotEmpty()) {
@@ -336,6 +351,61 @@ private fun DotFieldBackground(accent: Color) {
                     cap = StrokeCap.Round
                 )
             }
+        }
+    }
+}
+
+/** Cached dot-grid geometry for [DotFieldBackground]. */
+private class DotGrid {
+    var xs = FloatArray(0)
+        private set
+    var ys = FloatArray(0)
+        private set
+    var waveA = FloatArray(0)
+        private set
+    var waveB = FloatArray(0)
+        private set
+    var waveC = FloatArray(0)
+        private set
+    // Reused every frame; cleared before refilling.
+    val buckets: Array<ArrayList<Offset>> = Array(7) { ArrayList() }
+    private var cachedWidth = -1f
+    private var cachedHeight = -1f
+
+    fun ensure(width: Float, height: Float) {
+        if (width == cachedWidth && height == cachedHeight) return
+        cachedWidth = width
+        cachedHeight = height
+        val spacing = 26f
+        val cols = (width / spacing).toInt() + 1
+        val rows = (height / spacing).toInt() + 1
+        val count = cols * rows
+        xs = FloatArray(count)
+        ys = FloatArray(count)
+        waveA = FloatArray(count)
+        waveB = FloatArray(count)
+        waveC = FloatArray(count)
+        var i = 0
+        var y = spacing / 2f
+        while (y < height) {
+            var x = spacing / 2f
+            while (x < width) {
+                xs[i] = x
+                ys[i] = y
+                waveA[i] = x * 0.006f + y * 0.004f
+                waveB[i] = y * 0.009f
+                waveC[i] = (x - y) * 0.005f
+                i++
+                x += spacing
+            }
+            y += spacing
+        }
+        if (i < count) {
+            xs = xs.copyOf(i)
+            ys = ys.copyOf(i)
+            waveA = waveA.copyOf(i)
+            waveB = waveB.copyOf(i)
+            waveC = waveC.copyOf(i)
         }
     }
 }
@@ -811,16 +881,17 @@ private fun RaveStoreApp(
         }
     }
 
-    val updateCount = installedApps.count { (app, version) ->
-        val r = updateResults[app.id]
-        r != null && Installer.hasUpdate(version, r.tag)
+    // derivedStateOf: recomputed only when installed apps or the
+    // results map actually change, not on every recomposition.
+    val updateIds by remember {
+        derivedStateOf {
+            installedApps.filter { (app, version) ->
+                val r = updateResults[app.id]
+                r != null && Installer.hasUpdate(version, r.tag)
+            }.map { it.first.id }.toSet()
+        }
     }
-    val updateIds = remember(installedApps, updateResults.size) {
-        installedApps.filter { (app, version) ->
-            val r = updateResults[app.id]
-            r != null && Installer.hasUpdate(version, r.tag)
-        }.map { it.first.id }.toSet()
-    }
+    val updateCount = updateIds.size
 
     val route: Route = when {
         detailApp != null -> Route.Detail(detailApp)
@@ -844,9 +915,33 @@ private fun RaveStoreApp(
     // Tabs stay composed once visited (see the content below), so
     // switching back is instant and scroll positions survive.
     var visitedTabs by rememberSaveable { mutableStateOf(listOf(tabName)) }
+
+    // Tab transition: previous tab fades/slides out while the new
+    // one fades/slides in from the direction of travel. Progress
+    // lives in an Animatable read inside graphicsLayer, so frames
+    // never recompose the screens; rapid taps just retarget it.
+    var previousTabName by remember { mutableStateOf<String?>(null) }
+    var tabDirection by remember { mutableStateOf(1) }
+    val tabTransition = remember { Animatable(1f) }
+    LaunchedEffect(tabName) {
+        if (previousTabName != null && previousTabName != tabName) {
+            tabTransition.snapTo(0f)
+            tabTransition.animateTo(
+                1f,
+                tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            )
+            previousTabName = null
+        }
+    }
+
     fun goTab(t: Tab) {
         if (t.name !in visitedTabs) visitedTabs = visitedTabs + t.name
-        tabName = t.name
+        if (t.name != tabName) {
+            tabDirection =
+                if (t.ordinal > Tab.valueOf(tabName).ordinal) 1 else -1
+            previousTabName = tabName
+            tabName = t.name
+        }
     }
 
     BackHandler(enabled = route !is Route.TabRoute) {
@@ -912,20 +1007,66 @@ private fun RaveStoreApp(
             // ones are transparent, below the selected one, and out
             // of the semantics tree). Switching tabs therefore never
             // recomposes a screen from scratch.
+            val onTabRoute = route is Route.TabRoute
             Tab.entries.filter { it.name in visitedTabs }.forEach { t ->
                 val selected = tab == t
+                val isPrevious = t.name == previousTabName
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(if (selected) 1f else 0f)
-                        // Hidden while a sub-screen is open so the
-                        // animated background shows through it.
-                        .alpha(
-                            if (selected && route is Route.TabRoute) 1f else 0f
+                        .zIndex(
+                            when {
+                                selected -> 1f
+                                isPrevious -> 0.5f
+                                else -> 0f
+                            }
                         )
+                        // Crossfade + directional slide/scale, all in
+                        // the layer phase: no layout, no recomposition
+                        // per frame, scroll state untouched. Hidden
+                        // while a sub-screen is open so the animated
+                        // background shows through it.
+                        .graphicsLayer {
+                            val progress = tabTransition.value
+                            when {
+                                !onTabRoute -> alpha = 0f
+                                selected -> {
+                                    alpha = progress
+                                    translationX = tabDirection *
+                                        (1f - progress) * 56.dp.toPx()
+                                    val scale = 0.985f + 0.015f * progress
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                isPrevious -> {
+                                    alpha = 1f - progress
+                                    translationX = -tabDirection *
+                                        progress * 40.dp.toPx()
+                                    val scale = 1f - 0.01f * progress
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                else -> alpha = 0f
+                            }
+                        }
                         .then(
                             if (selected) {
-                                Modifier
+                                // Consume taps on empty areas so they
+                                // cannot fall through to the fading-out
+                                // tab underneath during the transition.
+                                Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(
+                                                PointerEventPass.Final
+                                            ).changes.forEach { change ->
+                                                if (!change.isConsumed) {
+                                                    change.consume()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             } else {
                                 Modifier.clearAndSetSemantics { }
                             }
@@ -1011,7 +1152,9 @@ private fun RaveStoreApp(
                         onBack = { showDownloads = false }
                     )
                     Route.Favorites -> FavoritesScreen(
-                        apps = apps.filter { it.id in settings.favorites },
+                        apps = remember(apps, settings.favorites) {
+                            apps.filter { it.id in settings.favorites }
+                        },
                         installedIds = installedIds,
                         onOpen = { openDetail(it) },
                         onToggleFavorite = { toggleFavorite(it) },
@@ -1023,8 +1166,10 @@ private fun RaveStoreApp(
                     )
                     is Route.CollectionRoute -> CollectionScreen(
                         collection = current.collection,
-                        apps = apps.filter {
-                            it.category in current.collection.categories
+                        apps = remember(apps, current.collection) {
+                            apps.filter {
+                                it.category in current.collection.categories
+                            }
                         },
                         favorites = settings.favorites,
                         installedIds = installedIds,
@@ -1786,6 +1931,8 @@ private fun DiscoverScreen(
         apps.groupingBy { it.category }.eachCount().entries
             .sortedByDescending { it.value }
     }
+    val featuredRows = remember(featured) { featured.chunked(2) }
+    val firstApps = remember(apps) { apps.take(10) }
     val listState = rememberLazyListState()
     ScrollTickEffect(listState)
     var showAllPopular by remember { mutableStateOf(false) }
@@ -1987,7 +2134,7 @@ private fun DiscoverScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(favoriteApps, key = { "fav-${it.id}" }) { app ->
+                    items(favoriteApps, key = { "fav-${it.id}" }, contentType = { "appCard" }) { app ->
                         AppTile(app = app, onClick = { onOpen(app) })
                     }
                 }
@@ -1997,7 +2144,7 @@ private fun DiscoverScreen(
         // Featured as a two-column grid of compact cards
         if (featured.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.section_featured)) }
-            items(featured.chunked(2), key = { "featrow-${it.first().id}" }) { row ->
+            items(featuredRows, key = { "featrow-${it.first().id}" }, contentType = { "featuredRow" }) { row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2169,7 +2316,7 @@ private fun DiscoverScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(forYou, key = { "you-${it.id}" }) { app ->
+                    items(forYou, key = { "you-${it.id}" }, contentType = { "appCard" }) { app ->
                         AppTile(app = app, onClick = { onOpen(app) })
                     }
                 }
@@ -2183,7 +2330,7 @@ private fun DiscoverScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(fresh, key = { "fresh-${it.id}" }) { app ->
+                items(fresh, key = { "fresh-${it.id}" }, contentType = { "appCard" }) { app ->
                     AppTile(app = app, onClick = { onOpen(app) })
                 }
             }
@@ -2251,7 +2398,7 @@ private fun DiscoverScreen(
 
         // All apps (first 10, the rest under Search)
         item { SectionHeader(stringResource(R.string.section_all_apps), onArrow = onSearchClick) }
-        items(apps.take(10), key = { "all-${it.id}" }) { app ->
+        items(firstApps, key = { "all-${it.id}" }, contentType = { "appRow" }) { app ->
             AppRow(
                 app = app,
                 subtitle = appDescription(app),
@@ -2527,7 +2674,7 @@ private fun SearchScreen(
                     )
                 }
             } else {
-                items(filtered, key = { it.id }) { app ->
+                items(filtered, key = { it.id }, contentType = { "appRow" }) { app ->
                     AppRow(
                         app = app,
                         subtitle = appDescription(app),
@@ -2587,7 +2734,7 @@ private fun SearchScreen(
                         )
                     }
                     else -> {
-                        items(githubResults, key = { "gh-${it.id}" }) { result ->
+                        items(githubResults, key = { "gh-${it.id}" }, contentType = { "repoRow" }) { result ->
                             GitHubRepoRow(
                                 result = result,
                                 onClick = { onOpen(result.toCatalogApp()) }
@@ -2716,12 +2863,16 @@ private fun MyAppsScreen(
     val listState = rememberLazyListState()
     ScrollTickEffect(listState)
 
-    val updates = installedApps.mapNotNull { (app, version) ->
-        val r = updateResults[app.id]
-        if (r != null && Installer.hasUpdate(version, r.tag)) {
-            Triple(app, version, r)
-        } else {
-            null
+    val updates by remember {
+        derivedStateOf {
+            installedApps.mapNotNull { (app, version) ->
+                val r = updateResults[app.id]
+                if (r != null && Installer.hasUpdate(version, r.tag)) {
+                    Triple(app, version, r)
+                } else {
+                    null
+                }
+            }
         }
     }
     val anyDownloading = tasks.any { it.isActive }
@@ -2856,7 +3007,7 @@ private fun MyAppsScreen(
                 )
             }
         } else {
-            items(updates, key = { "upd-${it.first.id}" }) { (app, version, r) ->
+            items(updates, key = { "upd-${it.first.id}" }, contentType = { "appRow" }) { (app, version, r) ->
                 val task = tasks.firstOrNull { it.id == app.id }
                 Box {
                     AppRow(
@@ -2884,7 +3035,7 @@ private fun MyAppsScreen(
 
         if (installedApps.isNotEmpty()) {
             item { SectionHeader(stringResource(R.string.installed_apps)) }
-            items(installedApps, key = { "inst-${it.first.id}" }) { (app, version) ->
+            items(installedApps, key = { "inst-${it.first.id}" }, contentType = { "appRow" }) { (app, version) ->
                 val r = updateResults[app.id]
                 val hasUpdate = r != null && Installer.hasUpdate(version, r.tag)
                 val trailing = when {
@@ -2992,7 +3143,7 @@ private fun FavoritesScreen(
                 }
             }
         } else {
-            items(apps, key = { "favpage-${it.id}" }) { app ->
+            items(apps, key = { "favpage-${it.id}" }, contentType = { "appRow" }) { app ->
                 AppRow(
                     app = app,
                     subtitle = appDescription(app),
@@ -3247,11 +3398,13 @@ private fun DetailScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(screenshots, key = { _, url -> url }) { index, url ->
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(url)
-                            .size(450, 950)
-                            .crossfade(false)
-                            .build(),
+                        model = remember(url) {
+                            ImageRequest.Builder(context)
+                                .data(url)
+                                .size(450, 950)
+                                .crossfade(false)
+                                .build()
+                        },
                         contentDescription = app.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -3535,7 +3688,9 @@ private fun DetailScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        cleanMarkdown(r.notes).take(4000),
+                        remember(r.notes) {
+                            cleanMarkdown(r.notes).take(4000)
+                        },
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -5056,7 +5211,7 @@ private fun FloatingGlassTabBar(
                     } else {
                         Color.Transparent
                     },
-                    animationSpec = tween(220),
+                    animationSpec = tween(260),
                     label = "tabPill"
                 )
                 val contentColor by animateColorAsState(
@@ -5065,12 +5220,12 @@ private fun FloatingGlassTabBar(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    animationSpec = tween(220),
+                    animationSpec = tween(260),
                     label = "tabContent"
                 )
                 val iconScale by animateFloatAsState(
                     targetValue = if (selected) 1.12f else 1f,
-                    animationSpec = tween(220),
+                    animationSpec = tween(260),
                     label = "tabIconScale"
                 )
                 Column(

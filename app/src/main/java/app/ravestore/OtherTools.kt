@@ -490,7 +490,7 @@ private fun ApkExtractorScreen(onBack: () -> Unit) {
         } else if (visible.isEmpty()) {
             item { ToolLoadingOrEmpty(loading = false) }
         } else {
-            items(visible, key = { it.packageName }) { app ->
+            items(visible, key = { it.packageName }, contentType = { "installedApp" }) { app ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -704,7 +704,7 @@ private fun QrShareScreen(
         if (visible.isEmpty()) {
             item { ToolLoadingOrEmpty(loading = false) }
         } else {
-            items(visible, key = { it.id }) { app ->
+            items(visible, key = { it.id }, contentType = { "appRow" }) { app ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1224,7 +1224,7 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
             } else if (visible.isEmpty()) {
                 item { ToolLoadingOrEmpty(loading = false) }
             } else {
-                items(visible, key = { it.packageName }) { app ->
+                items(visible, key = { it.packageName }, contentType = { "installedApp" }) { app ->
                     val checked = app.packageName in selected
                     Row(
                         modifier = Modifier
