@@ -417,6 +417,22 @@ class MainActivity : ComponentActivity() {
                                     settings = preview.copy(onboardingDone = false)
                                 },
                                 onFinish = { finished ->
+                                    // Fresh install: mark this version's
+                                    // What's New notes as seen, so the
+                                    // dialog only appears after a real
+                                    // update (RaveStoreApp first composes
+                                    // right after onboarding finishes).
+                                    try {
+                                        @Suppress("DEPRECATION")
+                                        val currentCode = context.packageManager
+                                            .getPackageInfo(context.packageName, 0)
+                                            .versionCode
+                                        SettingsStore.saveLastSeenVersionCode(
+                                            context, currentCode
+                                        )
+                                    } catch (e: Exception) {
+                                        // Never block setup over release notes.
+                                    }
                                     updateSettings(finished.copy(onboardingDone = true))
                                 }
                             )
@@ -552,8 +568,15 @@ private fun RaveStoreApp(
             val lastSeen = SettingsStore.loadLastSeenVersionCode(context)
             if (currentCode > lastSeen) {
                 if (settings.onboardingDone) {
-                    whatsNew = WhatsNew.forUpdate(lastSeen, currentCode)
-                    whatsNewVersionCode = currentCode
+                    val notes = WhatsNew.forUpdate(lastSeen, currentCode)
+                    if (notes.isEmpty()) {
+                        // No notes written for this version: record it
+                        // as seen instead of re-checking every launch.
+                        SettingsStore.saveLastSeenVersionCode(context, currentCode)
+                    } else {
+                        whatsNew = notes
+                        whatsNewVersionCode = currentCode
+                    }
                 } else {
                     SettingsStore.saveLastSeenVersionCode(context, currentCode)
                 }
