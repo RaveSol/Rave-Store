@@ -267,8 +267,10 @@ object GitHubApi {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 15_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        if (url.startsWith("https://api.github.com/")) {
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        }
         conn.setRequestProperty("User-Agent", USER_AGENT)
         // Optional user token: stored only on this device, sent only
         // to api.github.com, never logged or exported.
@@ -294,12 +296,16 @@ object GitHubApi {
         ttlMillis: Long,
         forceRefresh: Boolean = false,
         search: Boolean = false,
-        web: Boolean = false
+        web: Boolean = false,
+        negativeTtlMillis: Long = ttlMillis
     ): ApiResponse {
         val lock = inFlightLocks.computeIfAbsent(url) { Any() }
         try {
             return synchronized(lock) {
-                getLocked(url, ttlMillis, forceRefresh, search, web)
+                getLocked(
+                    url, ttlMillis, forceRefresh, search, web,
+                    negativeTtlMillis
+                )
             }
         } finally {
             inFlightLocks.remove(url, lock)
@@ -311,12 +317,18 @@ object GitHubApi {
         ttlMillis: Long,
         forceRefresh: Boolean = false,
         search: Boolean = false,
-        web: Boolean = false
+        web: Boolean = false,
+        negativeTtlMillis: Long = ttlMillis
     ): ApiResponse {
         val cached = readCache(url)
         val now = System.currentTimeMillis()
+        // A cached 404 may expire sooner than a cached success:
+        // a release published minutes later must not stay hidden
+        // for the whole success TTL.
+        val effectiveTtl =
+            if (cached?.status == 404) negativeTtlMillis else ttlMillis
         if (cached != null && !forceRefresh &&
-            now - cached.fetchedAt < ttlMillis
+            now - cached.fetchedAt < effectiveTtl
         ) {
             return ApiResponse(cached.status, cached.body, stale = false)
         }
@@ -352,8 +364,18 @@ object GitHubApi {
                     return ApiResponse(code, body, stale = false)
                 }
                 code == 404 -> {
+                    // Never let a 404 destroy a good cached copy:
+                    // serve it stale (its fetchedAt stays old, so
+                    // the next call revalidates again).
+                    if (cached != null && cached.status in 200..299 &&
+                        cached.body != null
+                    ) {
+                        return ApiResponse(
+                            cached.status, cached.body, stale = true
+                        )
+                    }
                     // Negative caching: a missing release/screenshot
-                    // folder is not re-asked for the whole TTL.
+                    // folder is not re-asked for the negative TTL.
                     writeCache(url, CacheEntry(null, now, 404, null))
                     return ApiResponse(404, null, stale = false)
                 }
@@ -470,22 +492,29 @@ object GitHubApi {
         // releases/latest redirects to the newest tag, and
         // expanded_assets lists its files. With a token the API
         // answer is richer, so keep using it.
+        var webError: LocalizedException? = null
         if (!hasToken()) {
             try {
                 return fetchLatestReleaseWeb(owner, repo, forceRefresh)
             } catch (e: LocalizedException) {
-                if (e.messageRes == R.string.error_no_release ||
-                    e.messageRes == R.string.error_no_apk ||
-                    e.messageRes == R.string.error_no_files
-                ) throw e
-                // Web path hiccup: fall through to the API.
+                // Only "no release at all" is definitive from the
+                // web path. A parser miss (no_apk/no_files) or a
+                // hiccup falls through to the API, which may still
+                // answer; the web error is kept in case the API
+                // cannot (rate limit / network).
+                if (e.messageRes == R.string.error_no_release) throw e
+                webError = e
             }
         }
-        val response = get(
-            "https://api.github.com/repos/${seg(owner)}/${seg(repo)}/releases/latest",
-            TTL_RELEASE,
-            forceRefresh
-        )
+        val response = try {
+            get(
+                "https://api.github.com/repos/${seg(owner)}/${seg(repo)}/releases/latest",
+                TTL_RELEASE,
+                forceRefresh
+            )
+        } catch (e: LocalizedException) {
+            throw webError ?: e
+        }
         if (response.status == 404 || response.body == null) {
             throw LocalizedException(R.string.error_no_release)
         }
@@ -520,27 +549,67 @@ object GitHubApi {
         forceRefresh: Boolean
     ): ReleaseInfo {
         // 1) Newest tag from the redirect, without following it.
-        val conn = URL("https://github.com/${seg(owner)}/${seg(repo)}/releases/latest")
-            .openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = false
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 15_000
-        conn.setRequestProperty("User-Agent", USER_AGENT)
-        val tag = try {
-            val code = conn.responseCode
-            val location = conn.getHeaderField("Location") ?: ""
-            when {
-                code == 404 -> throw LocalizedException(R.string.error_no_release)
-                code in 300..399 && "/releases/tag/" in location ->
-                    location.substringAfter("/releases/tag/")
-                        .substringBefore('?').substringBefore('#')
-                        .let { java.net.URLDecoder.decode(it, "UTF-8") }
-                else -> throw LocalizedException(R.string.error_network)
+        // The resolved tag is cached like any other response:
+        // while fresh no request is made at all, and when the
+        // network is down the last known tag is served stale so
+        // the cached asset list below can still be shown offline
+        // (stale-if-error, same as the API path).
+        val tagCacheKey =
+            "rave://latest-tag/${seg(owner)}/${seg(repo)}"
+        val cachedTag = readCache(tagCacheKey)
+            ?.takeIf { it.status in 200..299 && !it.body.isNullOrBlank() }
+        var tagStale = false
+        val tag = if (cachedTag != null && !forceRefresh &&
+            System.currentTimeMillis() - cachedTag.fetchedAt < TTL_RELEASE
+        ) {
+            cachedTag.body!!
+        } else {
+            val conn = URL(
+                "https://github.com/${seg(owner)}/${seg(repo)}/releases/latest"
+            ).openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("User-Agent", USER_AGENT)
+            try {
+                val code = conn.responseCode
+                val location = conn.getHeaderField("Location") ?: ""
+                when {
+                    code == 404 ->
+                        throw LocalizedException(R.string.error_no_release)
+                    code in 300..399 && "/releases/tag/" in location ->
+                        location.substringAfter("/releases/tag/")
+                            .substringBefore('?').substringBefore('#')
+                            .let { java.net.URLDecoder.decode(it, "UTF-8") }
+                            .also { resolved ->
+                                if (resolved.isNotBlank()) {
+                                    writeCache(
+                                        tagCacheKey,
+                                        CacheEntry(
+                                            null,
+                                            System.currentTimeMillis(),
+                                            200,
+                                            resolved
+                                        )
+                                    )
+                                }
+                            }
+                    cachedTag != null -> {
+                        tagStale = true
+                        cachedTag.body!!
+                    }
+                    else -> throw LocalizedException(R.string.error_network)
+                }
+            } catch (e: IOException) {
+                if (cachedTag != null) {
+                    tagStale = true
+                    cachedTag.body!!
+                } else {
+                    throw LocalizedException(R.string.error_network)
+                }
+            } finally {
+                conn.disconnect()
             }
-        } catch (e: IOException) {
-            throw LocalizedException(R.string.error_network)
-        } finally {
-            conn.disconnect()
         }
         if (tag.isBlank()) throw LocalizedException(R.string.error_no_release)
 
@@ -550,7 +619,10 @@ object GitHubApi {
             "https://github.com/${seg(owner)}/${seg(repo)}/releases/expanded_assets/$encodedTag",
             TTL_RELEASE,
             forceRefresh,
-            web = true
+            web = true,
+            // A 404 here may just mean the release was published
+            // moments ago; re-ask soon instead of hiding it 1h.
+            negativeTtlMillis = 5L * 60 * 1000
         )
         val html = assetsResponse.body
             ?: throw LocalizedException(R.string.error_no_files)
@@ -565,22 +637,7 @@ object GitHubApi {
                 path.substringAfterLast('/'), "UTF-8"
             )
             // Size text follows the link in the same row.
-            val tail = html.substring(
-                match.range.last,
-                minOf(html.length, match.range.last + 2000)
-            )
-            val sizeMatch = Regex(""">([0-9][0-9,]*(?:\.[0-9]+)?)\s*(B|KB|MB|GB|KiB|MiB|GiB)<""")
-                .find(tail)
-            val size = if (sizeMatch != null) {
-                val value = sizeMatch.groupValues[1].replace(",", "").toDoubleOrNull() ?: 0.0
-                val mult = when (sizeMatch.groupValues[2]) {
-                    "GB", "GiB" -> 1024.0 * 1024 * 1024
-                    "MB", "MiB" -> 1024.0 * 1024
-                    "KB", "KiB" -> 1024.0
-                                else -> 1.0
-                }
-                (value * mult).toLong()
-            } else 0L
+            val size = assetSizeAfter(html, match.range.last)
             candidates.add(Triple(name, size, "https://github.com$path"))
         }
         if (candidates.isEmpty()) {
@@ -631,8 +688,33 @@ object GitHubApi {
             apkName = apk.first,
             apkSizeBytes = apk.second,
             downloadUrl = apk.third,
-            stale = assetsResponse.stale
+            stale = assetsResponse.stale || tagStale
         )
+    }
+
+    /**
+     * APK size printed after a download link in expanded_assets.
+     * The scan stops at the next link, so an asset whose size is
+     * missing or rendered differently can never steal the next
+     * asset's size. Returns 0 when no size is found in the row.
+     */
+    internal fun assetSizeAfter(html: String, fromIndex: Int): Long {
+        var end = minOf(html.length, fromIndex + 2000)
+        val nextLink = html.indexOf("<a ", fromIndex + 1)
+        if (nextLink in (fromIndex + 1) until end) end = nextLink
+        if (fromIndex >= end) return 0L
+        val sizeMatch = Regex(
+            """>([0-9][0-9,]*(?:\.[0-9]+)?)\s*(B|KB|MB|GB|KiB|MiB|GiB)<"""
+        ).find(html.substring(fromIndex, end)) ?: return 0L
+        val value = sizeMatch.groupValues[1]
+            .replace(",", "").toDoubleOrNull() ?: return 0L
+        val mult = when (sizeMatch.groupValues[2]) {
+            "GB", "GiB" -> 1024.0 * 1024 * 1024
+            "MB", "MiB" -> 1024.0 * 1024
+            "KB", "KiB" -> 1024.0
+            else -> 1.0
+        }
+        return (value * mult).toLong()
     }
 
     private fun unescapeHtml(text: String): String = text
