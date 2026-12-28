@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
 import android.net.Uri
@@ -17,6 +20,7 @@ import android.os.Environment
 import android.os.StatFs
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -52,15 +56,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -90,6 +103,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
 import java.io.File
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -102,11 +121,12 @@ import kotlinx.coroutines.withContext
 /* "Other" tab: Rave Store's own tools                                 */
 /* ------------------------------------------------------------------ */
 
-private enum class OtherTool { EXTRACTOR, QR, DEVICE, UNINSTALLER }
+private enum class OtherTool { EXTRACTOR, QR, WIFI_QR, DEVICE, UNINSTALLER }
 
 /**
  * The "Other" tab. Not a shortcut hub: four tools built into the app
- * (APK extractor, QR share, device info, batch uninstaller), each
+ * (APK extractor, QR share, Wi-Fi QR scanner, device info, batch
+ * uninstaller), each
  * opening as a sub-screen with the same back behavior as Settings.
  */
 @Composable
@@ -172,6 +192,11 @@ internal fun OtherScreen(apps: List<CatalogApp>) {
                         subtitle = stringResource(R.string.tool_qr_desc)
                     ) { toolName = OtherTool.QR.name }
                     ToolRow(
+                        icon = Icons.Filled.QrCodeScanner,
+                        title = stringResource(R.string.tool_wifi_qr),
+                        subtitle = stringResource(R.string.tool_wifi_qr_desc)
+                    ) { toolName = OtherTool.WIFI_QR.name }
+                    ToolRow(
                         icon = Icons.Filled.PhoneAndroid,
                         title = stringResource(R.string.tool_device),
                         subtitle = stringResource(R.string.tool_device_desc)
@@ -201,6 +226,7 @@ internal fun OtherScreen(apps: List<CatalogApp>) {
                     }
                 }
             )
+            OtherTool.WIFI_QR -> WifiQrScannerScreen(onBack = { toolName = null })
             OtherTool.DEVICE -> DeviceInfoScreen(onBack = { toolName = null })
             OtherTool.UNINSTALLER -> BatchUninstallerScreen(
                 onBack = { toolName = null }
@@ -1326,6 +1352,563 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. Wi-Fi QR Scanner                                                 */
+/* ------------------------------------------------------------------ */
+
+/** Parsed Wi-Fi QR payload (WIFI:T:WPA;S:ssid;P:password;H:true;;). */
+private data class WifiQr(
+    val ssid: String,
+    val security: String,
+    val password: String,
+    val hidden: Boolean
+) {
+    val isOpen: Boolean
+        get() = security.equals("nopass", ignoreCase = true) ||
+            security.isBlank() || password.isEmpty()
+}
+
+/**
+ * Parses the standard Wi-Fi QR format. Fields are `key:value` pairs
+ * separated by semicolons; `; , : " \` inside values are escaped with
+ * a backslash. Returns null when the text is not a Wi-Fi payload.
+ */
+private fun parseWifiQr(text: String): WifiQr? {
+    val trimmed = text.trim()
+    if (!trimmed.startsWith("WIFI:", ignoreCase = true)) return null
+    val body = trimmed.substring(5)
+
+    // Split into fields on unescaped semicolons, keeping escapes for
+    // the value unescaping below.
+    val fields = mutableListOf<String>()
+    val current = StringBuilder()
+    var i = 0
+    while (i < body.length) {
+        val c = body[i]
+        if (c == '\\' && i + 1 < body.length) {
+            current.append(c).append(body[i + 1])
+            i += 2
+        } else if (c == ';') {
+            fields.add(current.toString())
+            current.clear()
+            i++
+        } else {
+            current.append(c)
+            i++
+        }
+    }
+    if (current.isNotEmpty()) fields.add(current.toString())
+
+    fun unescape(value: String): String {
+        val out = StringBuilder()
+        var j = 0
+        while (j < value.length) {
+            if (value[j] == '\\' && j + 1 < value.length) {
+                out.append(value[j + 1])
+                j += 2
+            } else {
+                out.append(value[j])
+                j++
+            }
+        }
+        return out.toString()
+    }
+
+    var ssid = ""
+    var security = ""
+    var password = ""
+    var hidden = false
+    for (field in fields) {
+        if (field.isEmpty()) continue
+        // Key is up to the first unescaped colon.
+        var colon = -1
+        var k = 0
+        while (k < field.length) {
+            if (field[k] == '\\') {
+                k += 2
+                continue
+            }
+            if (field[k] == ':') {
+                colon = k
+                break
+            }
+            k++
+        }
+        if (colon <= 0) continue
+        val key = field.substring(0, colon).uppercase(Locale.ROOT)
+        val value = unescape(field.substring(colon + 1))
+        when (key) {
+            "S" -> ssid = value
+            "T" -> security = value
+            "P" -> password = value
+            "H" -> hidden = value.equals("true", ignoreCase = true)
+        }
+    }
+    if (ssid.isEmpty()) return null
+    return WifiQr(ssid, security, password, hidden)
+}
+
+/** Loads a bitmap from [uri], downscaled and EXIF-rotated. */
+private fun loadBitmapForScan(context: Context, uri: Uri): Bitmap? {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, bounds)
+    } ?: return null
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1024) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    var bitmap = resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, options)
+    } ?: return null
+
+    // Camera/gallery photos often store rotation only in EXIF.
+    val rotation = try {
+        resolver.openInputStream(uri)?.use { input ->
+            when (ExifInterface(input).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } ?: 0f
+    } catch (e: Exception) {
+        0f
+    }
+    if (rotation != 0f) {
+        val matrix = Matrix().apply { postRotate(rotation) }
+        bitmap = Bitmap.createBitmap(
+            bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+        )
+    }
+    return bitmap
+}
+
+/** Decodes a QR code from [bitmap] with ZXing; null when none found. */
+private fun decodeQr(bitmap: Bitmap): String? {
+    val hints = mapOf(
+        DecodeHintType.TRY_HARDER to true,
+        DecodeHintType.ALSO_INVERTED to true,
+        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)
+    )
+    var current: Bitmap? = bitmap
+    // ZXing is rotation-tolerant, but sideways photos occasionally
+    // need help; try the other orientations before giving up.
+    repeat(4) { attempt ->
+        val bmp = current ?: return null
+        try {
+            val pixels = IntArray(bmp.width * bmp.height)
+            bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            val source = RGBLuminanceSource(bmp.width, bmp.height, pixels)
+            val binary = BinaryBitmap(HybridBinarizer(source))
+            return MultiFormatReader().decode(binary, hints).text
+        } catch (e: Exception) {
+            // Not found in this orientation; rotate and retry.
+        }
+        if (attempt < 3) {
+            val matrix = Matrix().apply { postRotate(90f) }
+            current = Bitmap.createBitmap(
+                bmp, 0, 0, bmp.width, bmp.height, matrix, true
+            )
+        }
+    }
+    return null
+}
+
+@Composable
+private fun WifiQrScannerScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var decoding by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var notFound by remember { mutableStateOf(false) }
+    var showPassword by remember { mutableStateOf(false) }
+
+    fun decode(uri: Uri) {
+        decoding = true
+        notFound = false
+        result = null
+        showPassword = false
+        scope.launch {
+            val text = withContext(Dispatchers.Default) {
+                try {
+                    loadBitmapForScan(context, uri)?.let { decodeQr(it) }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            decoding = false
+            if (text.isNullOrBlank()) {
+                notFound = true
+            } else {
+                UiSounds.done()
+                result = text
+            }
+        }
+    }
+
+    // Full-resolution photo via the system camera app, so no CAMERA
+    // permission is needed and the QR stays sharp enough to decode.
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = cameraUri
+        if (success && uri != null) decode(uri)
+    }
+    val galleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) decode(uri)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 16.dp, bottom = 24.dp)
+    ) {
+        ScreenTopBar(stringResource(R.string.tool_wifi_qr), onBack)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.wifi_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+
+        if (decoding) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.wifi_decoding),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+        }
+
+        if (notFound) {
+            Text(
+                text = stringResource(R.string.wifi_not_found),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+        }
+
+        val scanned = result
+        if (scanned != null) {
+            val wifi = remember(scanned) { parseWifiQr(scanned) }
+            if (wifi != null) {
+                GroupCard(titleRes = R.string.tool_wifi_qr) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        WifiInfoRow(
+                            icon = Icons.Filled.Wifi,
+                            label = stringResource(R.string.wifi_network),
+                            value = wifi.ssid
+                        )
+                        WifiInfoRow(
+                            icon = Icons.Filled.QrCodeScanner,
+                            label = stringResource(R.string.wifi_security),
+                            value = if (wifi.isOpen) {
+                                stringResource(R.string.wifi_open_network)
+                            } else {
+                                wifi.security.uppercase(Locale.ROOT)
+                            }
+                        )
+                        if (!wifi.isOpen) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.wifi_password),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = if (showPassword) {
+                                            wifi.password
+                                        } else {
+                                            "•".repeat(
+                                                wifi.password.length.coerceIn(4, 24)
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(
+                                        imageVector = if (showPassword) {
+                                            Icons.Filled.VisibilityOff
+                                        } else {
+                                            Icons.Filled.Visibility
+                                        },
+                                        contentDescription = stringResource(
+                                            if (showPassword) {
+                                                R.string.wifi_hide_password
+                                            } else {
+                                                R.string.wifi_show_password
+                                            }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        if (wifi.hidden) {
+                            Text(
+                                text = stringResource(R.string.wifi_hidden),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                if (!wifi.isOpen) {
+                    Button(
+                        onClick = {
+                            copyToClipboard(
+                                context,
+                                context.getString(R.string.wifi_password),
+                                wifi.password
+                            )
+                            AppMessages.show(
+                                context.getString(R.string.wifi_password_copied)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.wifi_copy_password))
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                OutlinedButton(
+                    onClick = {
+                        val all = buildString {
+                            append(context.getString(R.string.wifi_network))
+                            append(": ").append(wifi.ssid)
+                            append('\n')
+                            append(context.getString(R.string.wifi_security))
+                            append(": ")
+                            append(
+                                if (wifi.isOpen) {
+                                    context.getString(R.string.wifi_open_network)
+                                } else {
+                                    wifi.security.uppercase(Locale.ROOT)
+                                }
+                            )
+                            if (!wifi.isOpen) {
+                                append('\n')
+                                append(context.getString(R.string.wifi_password))
+                                append(": ").append(wifi.password)
+                            }
+                        }
+                        copyToClipboard(context, wifi.ssid, all)
+                        AppMessages.show(context.getString(R.string.wifi_copied))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.wifi_copy_all))
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.wifi_not_wifi),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = scanned,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        copyToClipboard(context, "QR", scanned)
+                        AppMessages.show(context.getString(R.string.wifi_copied))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.wifi_copy_text))
+                }
+                if (scanned.startsWith("http://", ignoreCase = true) ||
+                    scanned.startsWith("https://", ignoreCase = true)
+                ) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(scanned))
+                                )
+                            } catch (e: Exception) {
+                                AppMessages.show(scanned)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            Icons.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.wifi_open_link))
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    result = null
+                    notFound = false
+                    showPassword = false
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.wifi_scan_again))
+            }
+        } else {
+            Button(
+                onClick = {
+                    UiSounds.tap()
+                    try {
+                        val dir = File(context.cacheDir, "shared")
+                            .apply { mkdirs() }
+                        val photo = File(dir, "wifi-scan.jpg")
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            photo
+                        )
+                        cameraUri = uri
+                        cameraLauncher.launch(uri)
+                    } catch (e: Exception) {
+                        AppMessages.show(
+                            context.getString(R.string.wifi_camera_unavailable)
+                        )
+                    }
+                },
+                enabled = !decoding,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Filled.PhotoCamera,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.wifi_scan_camera))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    UiSounds.tap()
+                    galleryLauncher.launch(
+                        PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                        )
+                    )
+                },
+                enabled = !decoding,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Filled.PhotoLibrary,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.wifi_scan_gallery))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WifiInfoRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
