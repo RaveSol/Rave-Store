@@ -27,8 +27,9 @@ Still early, so expect rough edges.
 
 ## Features
 
-- **Catalog of 86 apps** with icons, categories and descriptions.
-  It ships inside the app, so browsing works offline.
+- **Curated catalog** of popular apps with icons, categories and
+  descriptions. It ships inside the app, so browsing works offline —
+  and search reaches every app on GitHub, not just the catalog.
 - **Real GitHub search** — anything with an APK in its releases can
   be opened, installed and tracked, catalog or not.
 - **Version picker** on every app page, including older releases
