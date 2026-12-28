@@ -1045,22 +1045,7 @@ private fun RaveStoreApp(
                         }
                         .then(
                             if (selected) {
-                                // Consume taps on empty areas so they
-                                // cannot fall through to the fading-out
-                                // tab underneath during the transition.
-                                Modifier.pointerInput(Unit) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            awaitPointerEvent(
-                                                PointerEventPass.Final
-                                            ).changes.forEach { change ->
-                                                if (!change.isConsumed) {
-                                                    change.consume()
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                Modifier
                             } else {
                                 Modifier.clearAndSetSemantics { }
                             }
