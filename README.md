@@ -7,6 +7,8 @@
   <img src="https://img.shields.io/badge/version-1.0.0-white?style=flat-square" alt="Version 0.8.2">
   <img src="https://img.shields.io/badge/languages-10-blue?style=flat-square" alt="10 languages">
   <img src="https://img.shields.io/github/last-commit/RaveSol/Rave-Store?style=flat-square&color=8b5cf6" alt="Last commit">
+  <a href="https://t.me/RaveStoreOfficial"><img src="https://img.shields.io/badge/Telegram-RaveStoreOfficial-26A5E4?style=flat-square&logo=telegram&logoColor=white" alt="Telegram"></a>
+  <a href="https://www.instagram.com/getravestore/"><img src="https://img.shields.io/badge/Instagram-getravestore-E4405F?style=flat-square&logo=instagram&logoColor=white" alt="Instagram"></a>
 </p>
 
 A lot of good Android apps only release APKs on GitHub. Keeping them
