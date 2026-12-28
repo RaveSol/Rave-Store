@@ -37,13 +37,25 @@ object WhatsNew {
             versionCode = 21,
             versionName = "1.2.0",
             newEn = listOf(
-                "What's New screen: after every update you now see what changed, split into New and Fixes"
+                "What's New screen: after every update you now see what changed, split into New and Fixes",
+                "Floating liquid-glass tab bar",
+                "Theme presets (AMOLED, Graphite, Midnight, Deep Purple, Forest, Light) and 4 new accent colors",
+                "Redesigned Settings with grouped sections",
+                "New Other tab with built-in tools: APK extractor, QR share, device info and batch uninstaller"
             ),
             newTr = listOf(
-                "What's New ekranı: her güncellemeden sonra neler değiştiğini artık görüyorsun, Yeni ve Düzeltmeler diye ayrılmış"
+                "What's New ekranı: her güncellemeden sonra neler değiştiğini artık görüyorsun, Yeni ve Düzeltmeler diye ayrılmış",
+                "Havada duran liquid glass sekme çubuğu",
+                "Tema presetleri (AMOLED, Grafit, Gece Mavisi, Derin Mor, Orman, Açık) ve 4 yeni vurgu rengi",
+                "Gruplu bölümlerle yenilenmiş Ayarlar ekranı",
+                "Kendi araçlarıyla yeni Diğer sekmesi: APK çıkarıcı, QR ile paylaş, cihaz bilgisi ve toplu kaldırıcı"
             ),
-            fixEn = emptyList(),
-            fixTr = emptyList()
+            fixEn = listOf(
+                "Update checks no longer blame the GitHub limit when it is not exhausted"
+            ),
+            fixTr = listOf(
+                "Güncelleme kontrolleri artık sınır dolmamışken GitHub sınırını suçlamıyor"
+            )
         ),
         notes(
             versionCode = 20,

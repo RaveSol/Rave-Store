@@ -2,4 +2,6 @@
 <paths>
     <!-- İndirilen APK'lar cacheDir/apks altına yazılır -->
     <cache-path name="apks" path="apks/" />
+    <!-- Extracted APKs / QR images shared from the Other tab -->
+    <cache-path name="shared" path="shared/" />
 </paths>

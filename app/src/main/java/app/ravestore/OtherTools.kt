@@ -1,0 +1,1331 @@
+package app.ravestore
+
+import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import java.io.File
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/* ------------------------------------------------------------------ */
+/* "Other" tab: Rave Store's own tools                                 */
+/* ------------------------------------------------------------------ */
+
+private enum class OtherTool { EXTRACTOR, QR, DEVICE, UNINSTALLER }
+
+/**
+ * The "Other" tab. Not a shortcut hub: four tools built into the app
+ * (APK extractor, QR share, device info, batch uninstaller), each
+ * opening as a sub-screen with the same back behavior as Settings.
+ */
+@Composable
+internal fun OtherScreen(apps: List<CatalogApp>) {
+    var toolName by rememberSaveable { mutableStateOf<String?>(null) }
+    val tool = OtherTool.entries.firstOrNull { it.name == toolName }
+    // QR selection is hoisted so Back first returns to the picker.
+    var qrName by rememberSaveable { mutableStateOf<String?>(null) }
+    var qrUrl by rememberSaveable { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = tool != null) {
+        if (tool == OtherTool.QR && qrUrl != null) {
+            qrUrl = null
+            qrName = null
+        } else {
+            toolName = null
+        }
+    }
+
+    AnimatedContent(
+        targetState = tool,
+        contentKey = { it?.name ?: "list" },
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(220)) { it / 6 } + fadeIn(tween(220)))
+                    .togetherWith(fadeOut(tween(120)))
+            } else {
+                fadeIn(tween(180)).togetherWith(
+                    slideOutHorizontally(tween(200)) { it / 6 } + fadeOut(tween(140))
+                )
+            }
+        },
+        label = "otherTool"
+    ) { current ->
+        when (current) {
+            null -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 20.dp, bottom = 24.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.other_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = stringResource(R.string.other_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                GroupCard(titleRes = R.string.other_group_tools) {
+                    ToolRow(
+                        icon = Icons.Filled.FileDownload,
+                        title = stringResource(R.string.tool_extractor),
+                        subtitle = stringResource(R.string.tool_extractor_desc)
+                    ) { toolName = OtherTool.EXTRACTOR.name }
+                    ToolRow(
+                        icon = Icons.Filled.QrCode2,
+                        title = stringResource(R.string.tool_qr),
+                        subtitle = stringResource(R.string.tool_qr_desc)
+                    ) { toolName = OtherTool.QR.name }
+                    ToolRow(
+                        icon = Icons.Filled.PhoneAndroid,
+                        title = stringResource(R.string.tool_device),
+                        subtitle = stringResource(R.string.tool_device_desc)
+                    ) { toolName = OtherTool.DEVICE.name }
+                    ToolRow(
+                        icon = Icons.Filled.DeleteSweep,
+                        title = stringResource(R.string.tool_uninstaller),
+                        subtitle = stringResource(R.string.tool_uninstaller_desc)
+                    ) { toolName = OtherTool.UNINSTALLER.name }
+                }
+            }
+            OtherTool.EXTRACTOR -> ApkExtractorScreen(onBack = { toolName = null })
+            OtherTool.QR -> QrShareScreen(
+                apps = apps,
+                selectedName = qrName,
+                selectedUrl = qrUrl,
+                onSelect = { name, url ->
+                    qrName = name
+                    qrUrl = url
+                },
+                onBack = {
+                    if (qrUrl != null) {
+                        qrUrl = null
+                        qrName = null
+                    } else {
+                        toolName = null
+                    }
+                }
+            )
+            OtherTool.DEVICE -> DeviceInfoScreen(onBack = { toolName = null })
+            OtherTool.UNINSTALLER -> BatchUninstallerScreen(
+                onBack = { toolName = null }
+            )
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared installed-app model                                          */
+/* ------------------------------------------------------------------ */
+
+private data class DeviceApp(
+    val packageName: String,
+    val label: String,
+    val versionName: String,
+    val isSystem: Boolean,
+    val sourceDir: String,
+    val splitDirs: List<String>,
+    val sizeBytes: Long
+) {
+    val isSplit: Boolean get() = splitDirs.isNotEmpty()
+}
+
+/** All installed packages with label/size, sorted by label. IO only. */
+private fun loadDeviceApps(context: Context): List<DeviceApp> {
+    val pm = context.packageManager
+    return pm.getInstalledPackages(0).mapNotNull { info ->
+        val appInfo = info.applicationInfo ?: return@mapNotNull null
+        val sourceDir = appInfo.sourceDir ?: return@mapNotNull null
+        val splits = appInfo.splitSourceDirs?.toList() ?: emptyList()
+        val size = (listOf(sourceDir) + splits).sumOf { path ->
+            try {
+                File(path).length()
+            } catch (e: Exception) {
+                0L
+            }
+        }
+        DeviceApp(
+            packageName = info.packageName,
+            label = pm.getApplicationLabel(appInfo).toString(),
+            versionName = info.versionName ?: "",
+            isSystem = appInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+            sourceDir = sourceDir,
+            splitDirs = splits,
+            sizeBytes = size
+        )
+    }.sortedBy { it.label.lowercase(Locale.getDefault()) }
+}
+
+@Composable
+private fun rememberDeviceApps(refreshKey: Int = 0): List<DeviceApp>? {
+    val context = LocalContext.current
+    val state = produceState<List<DeviceApp>?>(null, refreshKey) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                loadDeviceApps(context)
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+    return state.value
+}
+
+@Composable
+private fun DeviceAppIcon(packageName: String) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(null, packageName) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                val drawable = context.packageManager
+                    .getApplicationIcon(packageName)
+                val size = 96
+                val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = AndroidCanvas(bmp)
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(canvas)
+                bmp
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.size(38.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        leadingIcon = {
+            Icon(Icons.Filled.Search, contentDescription = null)
+        },
+        placeholder = { Text(stringResource(R.string.tools_search_apps)) },
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun ToolLoadingOrEmpty(loading: Boolean) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 40.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (loading) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.tools_loading_apps),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            Text(
+                text = stringResource(R.string.tools_no_apps),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun shareFile(context: Context, file: File, mimeType: String, title: String) {
+    val uri = FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        file
+    )
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mimeType
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, title))
+}
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+        as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+private fun safeFileName(name: String): String =
+    name.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').ifBlank { "app" }
+
+/* ------------------------------------------------------------------ */
+/* 1. APK Extractor                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Copies an installed app's APK into cacheDir/shared and opens the
+ * share sheet. Split apps are packed into one ZIP (base.apk + every
+ * split) so nothing is silently missing. Returns the file to share.
+ */
+private fun extractApk(context: Context, app: DeviceApp): File {
+    val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+    val baseName = safeFileName(app.label) +
+        if (app.versionName.isNotBlank()) "-" + safeFileName(app.versionName) else ""
+    return if (!app.isSplit) {
+        val out = File(dir, "$baseName.apk")
+        File(app.sourceDir).inputStream().use { input ->
+            out.outputStream().use { output -> input.copyTo(output) }
+        }
+        out
+    } else {
+        val out = File(dir, "$baseName.zip")
+        ZipOutputStream(out.outputStream().buffered()).use { zip ->
+            val parts = listOf(app.sourceDir) + app.splitDirs
+            val usedNames = mutableSetOf<String>()
+            for (path in parts) {
+                var entryName = File(path).name.ifBlank { "base.apk" }
+                if (!usedNames.add(entryName)) {
+                    entryName = "${usedNames.size}_$entryName"
+                    usedNames.add(entryName)
+                }
+                zip.putNextEntry(ZipEntry(entryName))
+                File(path).inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        out
+    }
+}
+
+@Composable
+private fun ApkExtractorScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val allApps = rememberDeviceApps()
+    var query by rememberSaveable { mutableStateOf("") }
+    var showSystem by rememberSaveable { mutableStateOf(false) }
+    var extracting by remember { mutableStateOf<String?>(null) }
+
+    val visible = remember(allApps, query, showSystem) {
+        allApps?.filter { app ->
+            (showSystem || !app.isSystem) &&
+                (query.isBlank() ||
+                    app.label.contains(query, ignoreCase = true) ||
+                    app.packageName.contains(query, ignoreCase = true))
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            top = 16.dp, bottom = 24.dp
+        )
+    ) {
+        item {
+            ScreenTopBar(stringResource(R.string.tool_extractor), onBack)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.extractor_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            ToolSearchField(query) { query = it }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.extractor_show_system),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(checked = showSystem, onCheckedChange = { showSystem = it })
+            }
+        }
+        if (visible == null) {
+            item { ToolLoadingOrEmpty(loading = true) }
+        } else if (visible.isEmpty()) {
+            item { ToolLoadingOrEmpty(loading = false) }
+        } else {
+            items(visible, key = { it.packageName }) { app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(enabled = extracting == null) {
+                            UiSounds.tap()
+                            extracting = app.packageName
+                            AppMessages.show(
+                                context.getString(
+                                    R.string.extractor_preparing, app.label
+                                )
+                            )
+                            scope.launch {
+                                try {
+                                    val file = withContext(Dispatchers.IO) {
+                                        extractApk(context, app)
+                                    }
+                                    shareFile(
+                                        context,
+                                        file,
+                                        if (app.isSplit) {
+                                            "application/zip"
+                                        } else {
+                                            "application/vnd.android.package-archive"
+                                        },
+                                        context.getString(R.string.extractor_share_title)
+                                    )
+                                } catch (e: Exception) {
+                                    AppMessages.show(
+                                        context.getString(R.string.extractor_failed)
+                                    )
+                                } finally {
+                                    extracting = null
+                                }
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DeviceAppIcon(app.packageName)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append(app.packageName)
+                                if (app.versionName.isNotBlank()) {
+                                    append(" · v").append(app.versionName)
+                                }
+                                append(" · ")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatSize(app.sizeBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (app.isSplit) {
+                                MiniBadge(
+                                    stringResource(R.string.extractor_split_badge),
+                                    MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (app.isSystem) {
+                                MiniBadge(
+                                    stringResource(R.string.extractor_system_badge),
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (extracting == app.packageName) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.Share,
+                            contentDescription = stringResource(
+                                R.string.extractor_share_title
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. QR Share                                                         */
+/* ------------------------------------------------------------------ */
+
+/** Parses "owner/repo" or a github.com URL into (name, repo URL). */
+private fun parseRepoLink(input: String): Pair<String, String>? {
+    val trimmed = input.trim().trimEnd('/')
+    val path = when {
+        trimmed.startsWith("https://github.com/") ->
+            trimmed.removePrefix("https://github.com/")
+        trimmed.startsWith("http://github.com/") ->
+            trimmed.removePrefix("http://github.com/")
+        trimmed.startsWith("github.com/") ->
+            trimmed.removePrefix("github.com/")
+        else -> trimmed
+    }
+    val parts = path.split('/').filter { it.isNotBlank() }
+    if (parts.size < 2) return null
+    val owner = parts[0]
+    val repo = parts[1].removeSuffix(".git")
+    val valid = Regex("[A-Za-z0-9_.-]+")
+    if (!valid.matches(owner) || !valid.matches(repo)) return null
+    return repo to "https://github.com/$owner/$repo"
+}
+
+@Composable
+private fun QrShareScreen(
+    apps: List<CatalogApp>,
+    selectedName: String?,
+    selectedUrl: String?,
+    onSelect: (String?, String?) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    if (selectedUrl != null && selectedName != null) {
+        QrResultScreen(
+            name = selectedName,
+            url = selectedUrl,
+            onBack = onBack
+        )
+        return
+    }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var manualLink by rememberSaveable { mutableStateOf("") }
+    val visible = remember(apps, query) {
+        if (query.isBlank()) {
+            apps
+        } else {
+            apps.filter {
+                it.name.contains(query, ignoreCase = true) ||
+                    it.id.contains(query, ignoreCase = true)
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            top = 16.dp, bottom = 24.dp
+        )
+    ) {
+        item {
+            ScreenTopBar(stringResource(R.string.tool_qr), onBack)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.qr_pick_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            OutlinedTextField(
+                value = manualLink,
+                onValueChange = { manualLink = it },
+                singleLine = true,
+                label = { Text(stringResource(R.string.qr_manual_label)) },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    UiSounds.tap()
+                    val parsed = parseRepoLink(manualLink)
+                    if (parsed == null) {
+                        AppMessages.show(
+                            context.getString(R.string.qr_invalid_link)
+                        )
+                    } else {
+                        onSelect(parsed.first, parsed.second)
+                    }
+                },
+                enabled = manualLink.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.QrCode2, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.qr_create))
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+            ToolSearchField(query) { query = it }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        if (visible.isEmpty()) {
+            item { ToolLoadingOrEmpty(loading = false) }
+        } else {
+            items(visible, key = { it.id }) { app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            UiSounds.tap()
+                            onSelect(app.name, app.repoUrl)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AppIcon(app, 44.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = app.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = app.id,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        Icons.Filled.QrCode2,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QrResultScreen(name: String, url: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val matrix = remember(url) { QrCode.encode(url) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 16.dp, bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ScreenTopBar(stringResource(R.string.tool_qr), onBack)
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+        if (matrix == null) {
+            Text(
+                text = stringResource(R.string.qr_too_long),
+                color = MaterialTheme.colorScheme.error
+            )
+            return@Column
+        }
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(0.86f)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                ) {
+                    // 4-module quiet zone around the symbol.
+                    val total = matrix.size + 8
+                    val module = size.width / total
+                    drawRect(Color.White, size = size)
+                    for (y in 0 until matrix.size) {
+                        for (x in 0 until matrix.size) {
+                            if (matrix[x, y]) {
+                                drawRect(
+                                    color = Color.Black,
+                                    topLeft = Offset(
+                                        (x + 4) * module,
+                                        (y + 4) * module
+                                    ),
+                                    size = Size(module + 0.5f, module + 0.5f)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Black
+                )
+                Text(
+                    text = stringResource(R.string.qr_scan_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.DarkGray
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = url,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        Button(
+            onClick = {
+                UiSounds.tap()
+                scope.launch {
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            renderQrPng(context, name, matrix)
+                        }
+                        shareFile(
+                            context, file, "image/png",
+                            context.getString(R.string.qr_share_image)
+                        )
+                    } catch (e: Exception) {
+                        AppMessages.show(
+                            context.getString(R.string.extractor_failed)
+                        )
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.Share, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.qr_share_image))
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = {
+                UiSounds.tap()
+                copyToClipboard(context, name, url)
+                AppMessages.show(context.getString(R.string.link_copied))
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.ContentCopy, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.qr_copy_link))
+        }
+    }
+}
+
+/** Renders the QR symbol (with quiet zone) to a PNG in cacheDir/shared. */
+private fun renderQrPng(
+    context: Context,
+    name: String,
+    matrix: QrCode.Matrix
+): File {
+    val total = matrix.size + 8
+    val scale = 1024 / total
+    val px = total * scale
+    val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    canvas.drawColor(android.graphics.Color.WHITE)
+    val paint = Paint().apply { color = android.graphics.Color.BLACK }
+    for (y in 0 until matrix.size) {
+        for (x in 0 until matrix.size) {
+            if (matrix[x, y]) {
+                canvas.drawRect(
+                    (x + 4) * scale.toFloat(),
+                    (y + 4) * scale.toFloat(),
+                    (x + 5) * scale.toFloat(),
+                    (y + 5) * scale.toFloat(),
+                    paint
+                )
+            }
+        }
+    }
+    val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+    val file = File(dir, "qr-${safeFileName(name)}.png")
+    file.outputStream().use { out ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }
+    return file
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Device Info                                                      */
+/* ------------------------------------------------------------------ */
+
+private fun formatBytesLong(bytes: Long): String {
+    if (bytes <= 0) return "—"
+    val gb = bytes / 1024.0 / 1024.0 / 1024.0
+    return if (gb >= 1.0) {
+        String.format(Locale.US, "%.1f GB", gb)
+    } else {
+        String.format(Locale.US, "%.0f MB", bytes / 1024.0 / 1024.0)
+    }
+}
+
+@Composable
+private fun DeviceInfoRow(labelRes: Int, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = stringResource(labelRes),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun DeviceInfoScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+
+    // Snapshot of device facts; recomputed when the screen opens.
+    val info = remember {
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE)
+            as ActivityManager
+        val memory = ActivityManager.MemoryInfo().also {
+            activityManager.getMemoryInfo(it)
+        }
+        val statFs = StatFs(Environment.getDataDirectory().path)
+        val metrics = context.resources.displayMetrics
+        val batteryIntent = context.registerReceiver(
+            null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        )
+        val batteryLevel = batteryIntent?.let { intent ->
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) level * 100 / scale else -1
+        } ?: -1
+        val batteryStatus = batteryIntent?.getIntExtra(
+            BatteryManager.EXTRA_STATUS, -1
+        ) ?: -1
+        val charging = batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
+            batteryStatus == BatteryManager.BATTERY_STATUS_FULL
+        val appVersion = try {
+            context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName ?: "—"
+        } catch (e: Exception) {
+            "—"
+        }
+        DeviceFacts(
+            model = listOf(Build.MANUFACTURER, Build.MODEL)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { Build.DEVICE },
+            manufacturer = Build.MANUFACTURER ?: "—",
+            androidVersion = Build.VERSION.RELEASE ?: "—",
+            apiLevel = Build.VERSION.SDK_INT,
+            kernel = System.getProperty("os.version") ?: "—",
+            cpuAbis = Build.SUPPORTED_ABIS.joinToString(", "),
+            cores = Runtime.getRuntime().availableProcessors(),
+            screen = "${metrics.widthPixels} × ${metrics.heightPixels} · " +
+                "${metrics.densityDpi} dpi",
+            ramTotal = memory.totalMem,
+            ramAvailable = memory.availMem,
+            storageTotal = statFs.totalBytes,
+            storageFree = statFs.availableBytes,
+            batteryLevel = batteryLevel,
+            batteryCharging = charging,
+            appVersion = appVersion
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 16.dp, bottom = 24.dp)
+    ) {
+        ScreenTopBar(stringResource(R.string.tool_device), onBack)
+        Spacer(modifier = Modifier.height(18.dp))
+
+        GroupCard(titleRes = R.string.device_group_device) {
+            DeviceInfoRow(R.string.device_model, info.model)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(R.string.device_manufacturer, info.manufacturer)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(R.string.device_screen, info.screen)
+        }
+        GroupCard(titleRes = R.string.device_group_system) {
+            DeviceInfoRow(R.string.device_android, info.androidVersion)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(R.string.device_api, info.apiLevel.toString())
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(R.string.device_kernel, info.kernel)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(R.string.device_cpu, info.cpuAbis)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(R.string.device_cores, info.cores.toString())
+        }
+        GroupCard(titleRes = R.string.device_group_memory) {
+            DeviceInfoRow(R.string.device_ram_total, formatBytesLong(info.ramTotal))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(
+                R.string.device_ram_free, formatBytesLong(info.ramAvailable)
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(
+                R.string.device_storage_total,
+                formatBytesLong(info.storageTotal)
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(
+                R.string.device_storage_free,
+                formatBytesLong(info.storageFree)
+            )
+        }
+        GroupCard(titleRes = R.string.device_group_battery) {
+            DeviceInfoRow(
+                R.string.device_battery_level,
+                if (info.batteryLevel >= 0) "%${info.batteryLevel}" else "—"
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DeviceInfoRow(
+                R.string.device_battery_state,
+                stringResource(
+                    if (info.batteryCharging) {
+                        R.string.device_battery_charging
+                    } else {
+                        R.string.device_battery_not_charging
+                    }
+                )
+            )
+        }
+        GroupCard(titleRes = R.string.device_group_app) {
+            DeviceInfoRow(R.string.device_app_version, "v${info.appVersion}")
+        }
+
+        Button(
+            onClick = {
+                UiSounds.tap()
+                val text = buildString {
+                    appendLine("Device: ${info.model}")
+                    appendLine("Android: ${info.androidVersion} (API ${info.apiLevel})")
+                    appendLine("Kernel: ${info.kernel}")
+                    appendLine("CPU: ${info.cpuAbis} · ${info.cores} cores")
+                    appendLine("Screen: ${info.screen}")
+                    appendLine(
+                        "RAM: ${formatBytesLong(info.ramAvailable)} free / " +
+                            formatBytesLong(info.ramTotal)
+                    )
+                    appendLine(
+                        "Storage: ${formatBytesLong(info.storageFree)} free / " +
+                            formatBytesLong(info.storageTotal)
+                    )
+                    if (info.batteryLevel >= 0) {
+                        appendLine("Battery: %${info.batteryLevel}")
+                    }
+                    append("Rave Store: v${info.appVersion}")
+                }
+                copyToClipboard(context, "Device info", text)
+                AppMessages.show(context.getString(R.string.device_copied))
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.ContentCopy, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.device_copy_all))
+        }
+    }
+}
+
+private data class DeviceFacts(
+    val model: String,
+    val manufacturer: String,
+    val androidVersion: String,
+    val apiLevel: Int,
+    val kernel: String,
+    val cpuAbis: String,
+    val cores: Int,
+    val screen: String,
+    val ramTotal: Long,
+    val ramAvailable: Long,
+    val storageTotal: Long,
+    val storageFree: Long,
+    val batteryLevel: Int,
+    val batteryCharging: Boolean,
+    val appVersion: String
+)
+
+/* ------------------------------------------------------------------ */
+/* 4. Batch Uninstaller                                                */
+/* ------------------------------------------------------------------ */
+
+@Composable
+private fun BatchUninstallerScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var refreshKey by remember { mutableStateOf(0) }
+    val allApps = rememberDeviceApps(refreshKey)
+    var query by rememberSaveable { mutableStateOf("") }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    // Uninstall queue: Android confirms each removal separately, so
+    // launch one ACTION_DELETE, wait for the return, then the next.
+    var queue by remember { mutableStateOf<List<DeviceApp>>(emptyList()) }
+    var current by remember { mutableStateOf<DeviceApp?>(null) }
+    var total by remember { mutableStateOf(0) }
+    var removed by remember { mutableStateOf(0) }
+    var skipped by remember { mutableStateOf(0) }
+    val running = current != null
+
+    var launchNext by remember { mutableStateOf<() -> Unit>({}) }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val finished = current
+        if (finished != null) {
+            val stillInstalled = try {
+                context.packageManager.getPackageInfo(finished.packageName, 0)
+                true
+            } catch (e: Exception) {
+                false
+            }
+            if (stillInstalled) skipped++ else removed++
+        }
+        val rest = queue.drop(1)
+        queue = rest
+        if (rest.isEmpty()) {
+            current = null
+            selected = emptySet()
+            refreshKey++
+            AppMessages.show(
+                context.getString(R.string.uninstaller_done, removed, skipped)
+            )
+        } else {
+            launchNext()
+        }
+    }
+    launchNext = {
+        val next = queue.firstOrNull()
+        if (next != null) {
+            current = next
+            try {
+                launcher.launch(
+                    Intent(
+                        Intent.ACTION_DELETE,
+                        Uri.parse("package:${next.packageName}")
+                    )
+                )
+            } catch (e: Exception) {
+                // No uninstaller activity: count as skipped, move on.
+                skipped++
+                queue = queue.drop(1)
+                if (queue.isEmpty()) {
+                    current = null
+                    selected = emptySet()
+                    refreshKey++
+                    AppMessages.show(
+                        context.getString(
+                            R.string.uninstaller_done, removed, skipped
+                        )
+                    )
+                } else {
+                    launchNext()
+                }
+            }
+        }
+    }
+
+    val visible = remember(allApps, query) {
+        allApps?.filter { app ->
+            !app.isSystem &&
+                app.packageName != context.packageName &&
+                (query.isBlank() ||
+                    app.label.contains(query, ignoreCase = true) ||
+                    app.packageName.contains(query, ignoreCase = true))
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 16.dp, bottom = 16.dp
+            )
+        ) {
+            item {
+                ScreenTopBar(stringResource(R.string.tool_uninstaller), onBack)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.uninstaller_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                ToolSearchField(query) { query = it }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            if (visible == null) {
+                item { ToolLoadingOrEmpty(loading = true) }
+            } else if (visible.isEmpty()) {
+                item { ToolLoadingOrEmpty(loading = false) }
+            } else {
+                items(visible, key = { it.packageName }) { app ->
+                    val checked = app.packageName in selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = !running) {
+                                UiSounds.tap()
+                                selected = if (checked) {
+                                    selected - app.packageName
+                                } else {
+                                    selected + app.packageName
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DeviceAppIcon(app.packageName)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = app.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = app.packageName + " · " +
+                                    formatSize(app.sizeBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                if (!running) {
+                                    UiSounds.tap()
+                                    selected = if (isChecked) {
+                                        selected + app.packageName
+                                    } else {
+                                        selected - app.packageName
+                                    }
+                                }
+                            },
+                            enabled = !running
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom action area: progress while running, start button else.
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                if (running) {
+                    val doneCount = total - queue.size
+                    Text(
+                        text = stringResource(
+                            R.string.uninstaller_progress,
+                            doneCount + 1,
+                            total,
+                            current?.label ?: ""
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            if (total == 0) 0f else doneCount.toFloat() / total
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            // Stop after the current system dialog:
+                            // drop everything still queued behind it.
+                            UiSounds.tap()
+                            queue = queue.take(1)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.uninstaller_stop))
+                    }
+                } else {
+                    Text(
+                        text = stringResource(
+                            R.string.uninstaller_selected, selected.size
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            UiSounds.tap()
+                            val chosen = allApps.orEmpty()
+                                .filter { it.packageName in selected }
+                            if (chosen.isEmpty()) {
+                                AppMessages.show(
+                                    context.getString(R.string.uninstaller_none)
+                                )
+                            } else {
+                                queue = chosen
+                                total = chosen.size
+                                removed = 0
+                                skipped = 0
+                                launchNext()
+                            }
+                        },
+                        enabled = selected.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.DeleteSweep, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.uninstaller_start))
+                    }
+                }
+            }
+        }
+    }
+}

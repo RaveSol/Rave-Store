@@ -94,12 +94,25 @@ object GitHubApi {
         }
     }
 
-    /** "HH:mm" reset time for messages, or null when unknown/past. */
+    /**
+     * "HH:mm" reset time for messages, but only when the core
+     * budget is actually exhausted. A known future reset with
+     * quota left is normal and must not be reported as a limit.
+     */
     fun rateResetTimeText(): String? {
-        val reset = synchronized(rateLock) { coreResetEpochSec }
+        val (remaining, reset) = synchronized(rateLock) {
+            coreRemaining to coreResetEpochSec
+        }
+        if (remaining != 0) return null
         if (reset * 1000 <= System.currentTimeMillis()) return null
         return formatTime(reset)
     }
+
+    /** True when [e] is a core-API rate-limit failure. */
+    fun isRateLimitFailure(e: Throwable): Boolean =
+        e is LocalizedException &&
+            (e.messageRes == R.string.error_rate_limit ||
+                e.messageRes == R.string.error_rate_limit_at)
 
     private fun formatTime(epochSec: Long): String =
         SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -513,7 +526,7 @@ object GitHubApi {
                 forceRefresh
             )
         } catch (e: LocalizedException) {
-            throw webError ?: e
+            throw if (isRateLimitFailure(e)) e else webError ?: e
         }
         if (response.status == 404 || response.body == null) {
             throw LocalizedException(R.string.error_no_release)

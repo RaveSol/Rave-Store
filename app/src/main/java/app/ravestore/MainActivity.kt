@@ -111,6 +111,10 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -206,40 +210,50 @@ private val RaveBadgeGreen = Color(0xFF9BE15D)
 
 private fun raveColorScheme(settings: UserSettings): ColorScheme {
     val accent = settings.accent
-    return if (settings.darkTheme) {
-        darkColorScheme(
-            primary = accent.color,
-            onPrimary = accent.onColor,
-            secondary = accent.color,
-            onSecondary = accent.onColor,
-            tertiary = RaveBadgeGreen,
-            onTertiary = Color(0xFF1E3305),
-            // AMOLED: pure black background, surfaces barely lifted
-            background = Color.Black,
-            onBackground = Color(0xFFF2F3F5),
-            surface = Color(0xFF0D0E10),
-            onSurface = Color(0xFFF2F3F5),
-            surfaceVariant = Color(0xFF17191D),
-            onSurfaceVariant = Color(0xFFB0B5BF),
-            outline = Color(0xFF26292F)
-        )
-    } else {
-        lightColorScheme(
-            primary = accent.color,
-            onPrimary = accent.onColor,
-            secondary = accent.color,
-            onSecondary = accent.onColor,
-            tertiary = Color(0xFF3E7C1F),
-            onTertiary = Color.White,
-            background = Color(0xFFF1F2F4),
-            onBackground = Color(0xFF14161A),
-            surface = Color.White,
-            onSurface = Color(0xFF14161A),
-            surfaceVariant = Color(0xFFE4E6EA),
-            onSurfaceVariant = Color(0xFF4C5158),
+    if (settings.themePreset == ThemePreset.LIGHT) {
+        return lightColorScheme(
+            primary = accent.color, onPrimary = accent.onColor,
+            secondary = accent.color, onSecondary = accent.onColor,
+            tertiary = Color(0xFF3E7C1F), onTertiary = Color.White,
+            background = Color(0xFFF1F2F4), onBackground = Color(0xFF14161A),
+            surface = Color.White, onSurface = Color(0xFF14161A),
+            surfaceVariant = Color(0xFFE4E6EA), onSurfaceVariant = Color(0xFF4C5158),
             outline = Color(0xFFC6CAD1)
         )
     }
+    // background, surface, surfaceVariant, outline, onSurfaceVariant
+    val palette = when (settings.themePreset) {
+        ThemePreset.AMOLED -> listOf(
+            Color.Black, Color(0xFF0D0E10), Color(0xFF17191D),
+            Color(0xFF26292F), Color(0xFFB0B5BF)
+        )
+        ThemePreset.GRAPHITE -> listOf(
+            Color(0xFF141518), Color(0xFF1D1F23), Color(0xFF282B31),
+            Color(0xFF3A3E46), Color(0xFFB8BDC7)
+        )
+        ThemePreset.MIDNIGHT -> listOf(
+            Color(0xFF050A18), Color(0xFF0B1428), Color(0xFF14213E),
+            Color(0xFF24365C), Color(0xFFA9BCDD)
+        )
+        ThemePreset.DEEP_PURPLE -> listOf(
+            Color(0xFF12061F), Color(0xFF1D0B33), Color(0xFF2A1450),
+            Color(0xFF42256E), Color(0xFFC4AEE8)
+        )
+        ThemePreset.FOREST -> listOf(
+            Color(0xFF04140C), Color(0xFF0A2115), Color(0xFF123322),
+            Color(0xFF1F4D36), Color(0xFFA8D8BC)
+        )
+        ThemePreset.LIGHT -> error("handled above")
+    }
+    return darkColorScheme(
+        primary = accent.color, onPrimary = accent.onColor,
+        secondary = accent.color, onSecondary = accent.onColor,
+        tertiary = RaveBadgeGreen, onTertiary = Color(0xFF1E3305),
+        background = palette[0], onBackground = Color(0xFFF2F3F5),
+        surface = palette[1], onSurface = Color(0xFFF2F3F5),
+        surfaceVariant = palette[2], onSurfaceVariant = palette[4],
+        outline = palette[3]
+    )
 }
 
 // Muted palette for letter avatars (not for painting cards)
@@ -375,7 +389,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                   Box(modifier = Modifier.fillMaxSize()) {
-                    if (settings.darkTheme && settings.animatedBackground) {
+                    if (settings.themePreset.isDark && settings.animatedBackground) {
                         DotFieldBackground(accent = settings.accent.color)
                     }
                     AnimatedContent(
@@ -418,7 +432,8 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val labelRes: Int, val icon: ImageVector) {
     DISCOVER(R.string.tab_discover, Icons.Filled.Explore),
     SEARCH(R.string.tab_search, Icons.Filled.Search),
-    MY_APPS(R.string.tab_my_apps, Icons.Filled.Apps)
+    MY_APPS(R.string.tab_my_apps, Icons.Filled.Apps),
+    OTHER(R.string.tab_other, Icons.Filled.MoreHoriz)
 }
 
 private sealed interface Route {
@@ -722,34 +737,51 @@ private fun RaveStoreApp(
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         try {
-                            app.id to GitHubApi.fetchLatestRelease(
+                            (app.id to GitHubApi.fetchLatestRelease(
                                 app.owner, app.repo,
                                 forceRefresh = forceRefresh
-                            )
+                            )) to null
                         } catch (e: Exception) {
-                            null
+                            null to e
                         }
                     }
                 }
             }.awaitAll()
-            val results = fetched.filterNotNull().toMap()
-            val failures = fetched.size - results.size
+            val results = fetched.mapNotNull { it.first }.toMap()
+            val errors = fetched.mapNotNull { it.second }
             updateResults.putAll(results)
-            if (failures > 0) {
-                // Calm note, not an alarm: with the disk cache this
-                // only happens for apps never checked before, and
-                // they are simply retried after the limit resets.
-                val resetText = GitHubApi.rateResetTimeText()
-                checkError = if (resetText != null) {
-                    context.resources.getQuantityString(
-                        R.plurals.check_waiting_count,
-                        failures, failures, resetText
-                    )
-                } else {
-                    context.resources.getQuantityString(
-                        R.plurals.check_failed_count, failures, failures
+            if (errors.isNotEmpty()) {
+                // Only blame the GitHub limit for failures that
+                // actually are rate-limit failures. Anything else
+                // (network, no suitable APK in the latest release,
+                // ...) gets the generic note, even when a future
+                // reset time happens to be known.
+                val rateLimitFailures = errors.count {
+                    GitHubApi.isRateLimitFailure(it)
+                }
+                val otherFailures = errors.size - rateLimitFailures
+                val notes = mutableListOf<String>()
+                if (rateLimitFailures > 0) {
+                    val resetText = GitHubApi.rateResetTimeText()
+                    notes += if (resetText != null) {
+                        context.resources.getQuantityString(
+                            R.plurals.check_waiting_count,
+                            rateLimitFailures, rateLimitFailures, resetText
+                        )
+                    } else {
+                        context.resources.getQuantityString(
+                            R.plurals.check_failed_count,
+                            rateLimitFailures, rateLimitFailures
+                        )
+                    }
+                }
+                if (otherFailures > 0) {
+                    notes += context.resources.getQuantityString(
+                        R.plurals.check_failed_count,
+                        otherFailures, otherFailures
                     )
                 }
+                checkError = notes.joinToString("\n")
             }
             checkingUpdates = false
             // Persist only the timestamp; a full settings save here
@@ -856,37 +888,17 @@ private fun RaveStoreApp(
         },
         bottomBar = {
             Column {
-                // Download mini bar + finished popup, above the bottom bar
+                // Download mini bar + finished popup, above the tab bar
                 DownloadOverlay()
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    Tab.entries.forEach { t ->
-                        NavigationBarItem(
-                            selected = tab == t && route is Route.TabRoute,
-                            onClick = {
-                                UiSounds.tab()
-                                closeSubScreens()
-                                goTab(t)
-                            },
-                            icon = {
-                                if (t == Tab.MY_APPS && updateCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge(
-                                                containerColor = RaveBadgeGreen,
-                                                contentColor = Color.Black
-                                            ) { Text(updateCount.toString()) }
-                                        }
-                                    ) {
-                                        Icon(t.icon, contentDescription = stringResource(t.labelRes))
-                                    }
-                                } else {
-                                    Icon(t.icon, contentDescription = stringResource(t.labelRes))
-                                }
-                            },
-                            label = { Text(stringResource(t.labelRes)) }
-                        )
+                FloatingGlassTabBar(
+                    selectedTab = if (route is Route.TabRoute) tab else null,
+                    updateCount = updateCount,
+                    onTab = { t ->
+                        UiSounds.tab()
+                        closeSubScreens()
+                        goTab(t)
                     }
-                }
+                )
             }
         }
     ) { padding ->
@@ -967,6 +979,7 @@ private fun RaveStoreApp(
                             onDownloads = { showDownloads = true },
                             onSettings = { showSettings = true }
                         )
+                        Tab.OTHER -> OtherScreen(apps = apps)
                     }
                 }
             }
@@ -1423,7 +1436,7 @@ private fun DownloadOverlay() {
  * stay fast; the letter behind the image is the placeholder.
  */
 @Composable
-private fun AppIcon(app: CatalogApp, size: Dp) {
+internal fun AppIcon(app: CatalogApp, size: Dp) {
     val context = LocalContext.current
     val density = LocalDensity.current
     var stage by remember(app.id, app.iconUrl) { mutableStateOf(0) }
@@ -1497,7 +1510,7 @@ private fun AppIcon(app: CatalogApp, size: Dp) {
 
 /** Small pill badge (category / installed / update). */
 @Composable
-private fun MiniBadge(text: String, color: Color) {
+internal fun MiniBadge(text: String, color: Color) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = color.copy(alpha = 0.16f)
@@ -3957,7 +3970,7 @@ private fun cleanMarkdown(raw: String): String {
 }
 
 @Composable
-private fun ScreenTopBar(title: String, onBack: () -> Unit) {
+internal fun ScreenTopBar(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(
             onClick = onBack,
@@ -4332,7 +4345,7 @@ private fun abiLabel(fileName: String): String? {
 }
 
 @Composable
-private fun formatSize(bytes: Long): String {
+internal fun formatSize(bytes: Long): String {
     if (bytes <= 0) return stringResource(R.string.size_unknown)
     val mb = bytes / 1024.0 / 1024.0
     return if (mb >= 1.0) {
@@ -4375,60 +4388,106 @@ private fun SettingsSwitchRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Theme preset cards with a tiny preview of each palette. */
 @Composable
-private fun ThemeModePicker(
-    darkTheme: Boolean,
-    onChange: (Boolean) -> Unit
+private fun ThemePresetPicker(
+    preset: ThemePreset,
+    accent: AccentOption,
+    onChange: (ThemePreset) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        listOf(
-            true to R.string.theme_dark,
-            false to R.string.theme_light
-        ).forEach { (dark, labelRes) ->
-            val selected = darkTheme == dark
-            Surface(
-                onClick = { onChange(dark) },
-                shape = RoundedCornerShape(16.dp),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        if (dark) Icons.Filled.DarkMode else Icons.Filled.LightMode,
-                        contentDescription = null,
-                        tint = if (selected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+    // Preview colors mirror raveColorScheme: background + surface.
+    val previews = mapOf(
+        ThemePreset.AMOLED to (Color.Black to Color(0xFF17191D)),
+        ThemePreset.GRAPHITE to (Color(0xFF141518) to Color(0xFF282B31)),
+        ThemePreset.MIDNIGHT to (Color(0xFF050A18) to Color(0xFF14213E)),
+        ThemePreset.DEEP_PURPLE to (Color(0xFF12061F) to Color(0xFF2A1450)),
+        ThemePreset.FOREST to (Color(0xFF04140C) to Color(0xFF123322)),
+        ThemePreset.LIGHT to (Color(0xFFF1F2F4) to Color.White)
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ThemePreset.entries.chunked(2).forEach { rowPresets ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rowPresets.forEach { option ->
+                    val selected = preset == option
+                    val (bg, surface) = previews.getValue(option)
+                    val interaction = remember { MutableInteractionSource() }
+                    Surface(
+                        onClick = {
+                            UiSounds.tap()
+                            onChange(option)
+                        },
+                        interactionSource = interaction,
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            if (selected) 2.dp else 1.dp,
+                            if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressScale(interaction)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(bg)
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .padding(8.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(accent.color)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(16.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(surface)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = stringResource(option.labelRes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (selected) {
+                                    Icon(
+                                        Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
                         }
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(labelRes),
-                        fontWeight = FontWeight.Bold,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                    if (selected) {
-                        Spacer(modifier = Modifier.weight(1f))
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary
-                        )
                     }
                 }
+                if (rowPresets.size == 1) Spacer(modifier = Modifier.weight(1f))
             }
         }
     }
@@ -4439,64 +4498,73 @@ private fun AccentPicker(
     accent: AccentOption,
     onChange: (AccentOption) -> Unit
 ) {
-    // Each color gets an equal share of the row width. (Fixed-size
-    // circles used to overflow the screen, leaving the last color —
-    // pink — half outside and hard to tap.)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        AccentOption.entries.forEach { option ->
-            val selected = accent == option
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable {
-                        UiSounds.tap()
-                        onChange(option)
-                    }
-                    .padding(vertical = 6.dp)
+    // Rows of five so ten colors never overflow the screen.
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AccentOption.entries.chunked(5).forEach { rowOptions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(option.color)
-                        .then(
+                rowOptions.forEach { option ->
+                    val selected = accent == option
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                UiSounds.tap()
+                                onChange(option)
+                            }
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(option.color)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(
+                                            3.dp,
+                                            MaterialTheme.colorScheme.onBackground,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outline,
+                                            CircleShape
+                                        )
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             if (selected) {
-                                Modifier.border(
-                                    3.dp,
-                                    MaterialTheme.colorScheme.onBackground,
-                                    CircleShape
-                                )
-                            } else {
-                                Modifier.border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outline,
-                                    CircleShape
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = stringResource(option.labelRes),
+                                    tint = option.onColor
                                 )
                             }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selected) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = stringResource(option.labelRes),
-                            tint = option.onColor
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(option.labelRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (selected) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = stringResource(option.labelRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                repeat(5 - rowOptions.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }
@@ -4749,9 +4817,17 @@ private fun OnboardingScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(24.dp))
-                        ThemeModePicker(
-                            darkTheme = draft.darkTheme,
-                            onChange = { update(draft.copy(darkTheme = it)) }
+                        ThemePresetPicker(
+                            preset = draft.themePreset,
+                            accent = draft.accent,
+                            onChange = {
+                                update(
+                                    draft.copy(
+                                        themePreset = it,
+                                        darkTheme = it.isDark
+                                    )
+                                )
+                            }
                         )
                         Spacer(modifier = Modifier.height(28.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4920,6 +4996,221 @@ private enum class SettingsSection(
  * Settings home: a list of sections; each opens its own sub-page
  * (back returns to the list, then to the store).
  */
+
+/**
+ * Floating "liquid glass" tab bar: a translucent pill hovering above
+ * the bottom edge, with a bright rim highlight, soft shadow and an
+ * animated pill behind the selected tab.
+ */
+@Composable
+private fun FloatingGlassTabBar(
+    selectedTab: Tab?,
+    updateCount: Int,
+    onTab: (Tab) -> Unit
+) {
+    val shape = RoundedCornerShape(32.dp)
+    val surface = MaterialTheme.colorScheme.surface
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 14.dp, top = 6.dp)
+            .shadow(18.dp, shape, clip = false)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        surface.copy(alpha = 0.78f),
+                        surface.copy(alpha = 0.58f)
+                    )
+                )
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.38f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape
+            )
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Tab.entries.forEach { t ->
+                val selected = selectedTab == t
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(220),
+                    label = "tabPill"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(220),
+                    label = "tabContent"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.12f else 1f,
+                    animationSpec = tween(220),
+                    label = "tabIconScale"
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(pillColor)
+                        .then(
+                            if (selected) {
+                                Modifier.border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary
+                                        .copy(alpha = 0.35f),
+                                    RoundedCornerShape(24.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable { onTab(t) }
+                        .padding(vertical = 7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
+                    ) {
+                        if (t == Tab.MY_APPS && updateCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(
+                                        containerColor = RaveBadgeGreen,
+                                        contentColor = Color.Black
+                                    ) { Text(updateCount.toString()) }
+                                }
+                            ) {
+                                Icon(
+                                    t.icon,
+                                    contentDescription = stringResource(t.labelRes),
+                                    tint = contentColor
+                                )
+                            }
+                        } else {
+                            Icon(
+                                t.icon,
+                                contentDescription = stringResource(t.labelRes),
+                                tint = contentColor
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(t.labelRes),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) {
+                            FontWeight.Bold
+                        } else {
+                            FontWeight.Normal
+                        },
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One tappable tool row inside a grouped card on the Other tab. */
+@Composable
+internal fun ToolRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(interactionSource = interaction, indication = null) {
+                UiSounds.tap()
+                onClick()
+            }
+            .pressScale(interaction)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/** Grouped card with a small section header, used on Other/Settings. */
+@Composable
+internal fun GroupCard(
+    titleRes: Int,
+    content: @Composable () -> Unit
+) {
+    Text(
+        text = stringResource(titleRes).uppercase(Locale.getDefault()),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+    )
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(vertical = 6.dp)) { content() }
+    }
+    Spacer(modifier = Modifier.height(22.dp))
+}
+
 @Composable
 private fun SettingsScreen(
     settings: UserSettings,
@@ -4960,61 +5251,76 @@ private fun SettingsScreen(
         ) {
             if (current == null) {
                 ScreenTopBar(stringResource(R.string.settings), onBack)
-                Spacer(modifier = Modifier.height(20.dp))
-                SettingsSection.entries.forEach { entry ->
-                    val interaction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { sectionName = entry.name },
-                        interactionSource = interaction,
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp, MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .pressScale(interaction)
+                Spacer(modifier = Modifier.height(16.dp))
+                // Header card
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp, MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = 16.dp, vertical = 16.dp
-                            ),
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    entry.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(entry.titleRes),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = stringResource(entry.subtitleRes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme
-                                        .onSurfaceVariant
-                                )
-                            }
                             Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
+                                Icons.Filled.Settings,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "RAVE STORE",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_header_sub
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+                val groups = listOf(
+                    R.string.settings_group_personal to listOf(
+                        SettingsSection.APPEARANCE,
+                        SettingsSection.LANGUAGE
+                    ),
+                    R.string.settings_group_app to listOf(
+                        SettingsSection.DOWNLOADS,
+                        SettingsSection.UPDATES
+                    ),
+                    R.string.settings_group_data to listOf(
+                        SettingsSection.CATALOG_DATA,
+                        SettingsSection.GITHUB,
+                        SettingsSection.ABOUT
+                    )
+                )
+                groups.forEach { (groupRes, entries) ->
+                    GroupCard(groupRes) {
+                        entries.forEach { entry ->
+                            ToolRow(
+                                icon = entry.icon,
+                                title = stringResource(entry.titleRes),
+                                subtitle = stringResource(entry.subtitleRes),
+                                onClick = { sectionName = entry.name }
                             )
                         }
                     }
@@ -5032,10 +5338,16 @@ private fun SettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        ThemeModePicker(
-                            darkTheme = settings.darkTheme,
+                        ThemePresetPicker(
+                            preset = settings.themePreset,
+                            accent = settings.accent,
                             onChange = {
-                                onSettingsChange(settings.copy(darkTheme = it))
+                                onSettingsChange(
+                                    settings.copy(
+                                        themePreset = it,
+                                        darkTheme = it.isDark
+                                    )
+                                )
                             }
                         )
                         Spacer(modifier = Modifier.height(24.dp))
@@ -5051,7 +5363,24 @@ private fun SettingsScreen(
                                 onSettingsChange(settings.copy(accent = it))
                             }
                         )
-                        Spacer(modifier = Modifier.height(24.dp))
+                        Spacer(modifier = Modifier.height(28.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Filled.VolumeUp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_sounds_header
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
                         SettingsSwitchRow(
                             titleRes = R.string.settings_sound,
                             descRes = R.string.settings_sound_desc,

@@ -17,7 +17,21 @@ enum class AccentOption(
     MOR(R.string.accent_purple, Color(0xFFB388FF), Color(0xFF2A1450)),
     YESIL(R.string.accent_green, Color(0xFF7BE495), Color(0xFF0B3318)),
     TURUNCU(R.string.accent_orange, Color(0xFFFFB26B), Color(0xFF4A2600)),
-    PEMBE(R.string.accent_pink, Color(0xFFFF8FAB), Color(0xFF4A1020))
+    PEMBE(R.string.accent_pink, Color(0xFFFF8FAB), Color(0xFF4A1020)),
+    KIRMIZI(R.string.accent_red, Color(0xFFFF6B6B), Color(0xFF4A0E0E)),
+    TURKUAZ(R.string.accent_teal, Color(0xFF4FE3C1), Color(0xFF06382C)),
+    SARI(R.string.accent_yellow, Color(0xFFFFD93D), Color(0xFF4A3800)),
+    INDIGO(R.string.accent_indigo, Color(0xFF8B9DFF), Color(0xFF16205C))
+}
+
+/** Full app theme presets; LIGHT is the only light one. */
+enum class ThemePreset(@StringRes val labelRes: Int, val isDark: Boolean) {
+    AMOLED(R.string.theme_amoled, true),
+    GRAPHITE(R.string.theme_graphite, true),
+    MIDNIGHT(R.string.theme_midnight, true),
+    DEEP_PURPLE(R.string.theme_deep_purple, true),
+    FOREST(R.string.theme_forest, true),
+    LIGHT(R.string.theme_light, false)
 }
 
 data class UserSettings(
@@ -25,6 +39,7 @@ data class UserSettings(
     /** BCP-47 language tag chosen by the user; null = not chosen yet. */
     val language: String? = null,
     val darkTheme: Boolean = true,
+    val themePreset: ThemePreset = ThemePreset.AMOLED,
     val accent: AccentOption = AccentOption.GRI,
     val interestCategories: Set<String> = emptySet(),
     val updateCheckEnabled: Boolean = true,
@@ -53,6 +68,7 @@ object SettingsStore {
     private const val KEY_ONBOARDING = "onboarding_done_v3"
     private const val KEY_LANGUAGE = "language"
     private const val KEY_DARK = "dark_theme"
+    private const val KEY_THEME_PRESET = "theme_preset"
     private const val KEY_ACCENT = "accent"
     private const val KEY_INTERESTS = "interest_categories"
     private const val KEY_UPDATE_CHECK = "update_check_enabled"
@@ -74,10 +90,20 @@ object SettingsStore {
         } catch (e: IllegalArgumentException) {
             AccentOption.GRI
         }
+        val dark = prefs.getBoolean(KEY_DARK, true)
+        val preset = try {
+            ThemePreset.valueOf(
+                prefs.getString(KEY_THEME_PRESET, null)
+                    ?: if (dark) ThemePreset.AMOLED.name else ThemePreset.LIGHT.name
+            )
+        } catch (e: IllegalArgumentException) {
+            if (dark) ThemePreset.AMOLED else ThemePreset.LIGHT
+        }
         return UserSettings(
             onboardingDone = prefs.getBoolean(KEY_ONBOARDING, false),
             language = prefs.getString(KEY_LANGUAGE, null),
-            darkTheme = prefs.getBoolean(KEY_DARK, true),
+            darkTheme = preset.isDark,
+            themePreset = preset,
             accent = accent,
             interestCategories = prefs.getStringSet(KEY_INTERESTS, emptySet()) ?: emptySet(),
             updateCheckEnabled = prefs.getBoolean(KEY_UPDATE_CHECK, true),
@@ -195,7 +221,8 @@ object SettingsStore {
             .edit()
             .putBoolean(KEY_ONBOARDING, settings.onboardingDone)
             .putString(KEY_LANGUAGE, settings.language)
-            .putBoolean(KEY_DARK, settings.darkTheme)
+            .putBoolean(KEY_DARK, settings.themePreset.isDark)
+            .putString(KEY_THEME_PRESET, settings.themePreset.name)
             .putString(KEY_ACCENT, settings.accent.name)
             .putStringSet(KEY_INTERESTS, settings.interestCategories)
             .putBoolean(KEY_UPDATE_CHECK, settings.updateCheckEnabled)
