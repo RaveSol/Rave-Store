@@ -108,6 +108,7 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.io.File
 import java.util.Locale
@@ -1462,10 +1463,13 @@ private fun loadBitmapForScan(context: Context, uri: Uri): Bitmap? {
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1024) {
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1280) {
         sample *= 2
     }
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
     var bitmap = resolver.openInputStream(uri)?.use {
         BitmapFactory.decodeStream(it, null, options)
     } ?: return null
@@ -1495,33 +1499,81 @@ private fun loadBitmapForScan(context: Context, uri: Uri): Bitmap? {
     return bitmap
 }
 
-/** Decodes a QR code from [bitmap] with ZXing; null when none found. */
+/**
+ * Decodes a QR code from [bitmap] with ZXing; null when none found.
+ *
+ * One attempt is not enough in the real world: a photo of a screen
+ * (moiré/glare), a screenshot, and a gallery image all behave
+ * differently, and ZXing is sensitive to scale and binarization.
+ * So try a bounded set of variants before giving up: the bitmap
+ * as-is, downscaled copies, center crops (the QR is usually in
+ * the middle), both binarizers, and inverted luminance.
+ */
 private fun decodeQr(bitmap: Bitmap): String? {
     val hints = mapOf(
         DecodeHintType.TRY_HARDER to true,
         DecodeHintType.ALSO_INVERTED to true,
         DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)
     )
-    var current: Bitmap? = bitmap
-    // ZXing is rotation-tolerant, but sideways photos occasionally
-    // need help; try the other orientations before giving up.
-    repeat(4) { attempt ->
-        val bmp = current ?: return null
-        try {
-            val pixels = IntArray(bmp.width * bmp.height)
-            bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-            val source = RGBLuminanceSource(bmp.width, bmp.height, pixels)
-            val binary = BinaryBitmap(HybridBinarizer(source))
-            return MultiFormatReader().decode(binary, hints).text
-        } catch (e: Exception) {
-            // Not found in this orientation; rotate and retry.
+    val reader = MultiFormatReader()
+
+    fun attempt(bmp: Bitmap): String? {
+        val pixels = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val source = RGBLuminanceSource(bmp.width, bmp.height, pixels)
+        val binaries = listOf(
+            BinaryBitmap(HybridBinarizer(source)),
+            BinaryBitmap(GlobalHistogramBinarizer(source)),
+            BinaryBitmap(HybridBinarizer(source.invert()))
+        )
+        for (binary in binaries) {
+            try {
+                return reader.decode(binary, hints).text
+            } catch (e: Exception) {
+                // Try the next binarization.
+            }
         }
-        if (attempt < 3) {
-            val matrix = Matrix().apply { postRotate(90f) }
-            current = Bitmap.createBitmap(
-                bmp, 0, 0, bmp.width, bmp.height, matrix, true
-            )
-        }
+        return null
+    }
+
+    fun scaled(bmp: Bitmap, factor: Float): Bitmap? {
+        val w = (bmp.width * factor).toInt()
+        val h = (bmp.height * factor).toInt()
+        if (w < 200 || h < 200) return null
+        return Bitmap.createScaledBitmap(bmp, w, h, true)
+    }
+
+    fun centerCrop(bmp: Bitmap, fraction: Float): Bitmap? {
+        val side = (minOf(bmp.width, bmp.height) * fraction).toInt()
+        if (side < 200) return null
+        val x = (bmp.width - side) / 2
+        val y = (bmp.height - side) / 2
+        return Bitmap.createBitmap(bmp, x, y, side, side)
+    }
+
+    val variants = mutableListOf<Bitmap>()
+    variants += bitmap
+    scaled(bitmap, 0.5f)?.let { variants += it }
+    centerCrop(bitmap, 0.7f)?.let { crop ->
+        variants += crop
+        scaled(crop, 0.5f)?.let { variants += it }
+    }
+    scaled(bitmap, 0.25f)?.let { variants += it }
+    centerCrop(bitmap, 0.5f)?.let { variants += it }
+
+    for (variant in variants) {
+        attempt(variant)?.let { return it }
+    }
+    // Last resort: sideways photos. ZXing is mostly
+    // rotation-tolerant, but a rotated retry is cheap.
+    val base = scaled(bitmap, 0.5f) ?: bitmap
+    var rotated = base
+    repeat(3) {
+        val matrix = Matrix().apply { postRotate(90f) }
+        rotated = Bitmap.createBitmap(
+            rotated, 0, 0, rotated.width, rotated.height, matrix, true
+        )
+        attempt(rotated)?.let { return it }
     }
     return null
 }

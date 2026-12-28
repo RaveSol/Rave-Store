@@ -916,10 +916,13 @@ private fun RaveStoreApp(
     // switching back is instant and scroll positions survive.
     var visitedTabs by rememberSaveable { mutableStateOf(listOf(tabName)) }
 
-    // Tab transition: previous tab fades/slides out while the new
-    // one fades/slides in from the direction of travel. Progress
-    // lives in an Animatable read inside graphicsLayer, so frames
-    // never recompose the screens; rapid taps just retarget it.
+    // Tab transition: the outgoing tab hides immediately and only
+    // the incoming tab animates (short fade + small directional
+    // slide). Crossfading both screens looked glitchy: two
+    // transparent screens over the dot background meant text over
+    // text, and two full-screen alpha layers cost real frames.
+    // Progress lives in an Animatable read inside graphicsLayer,
+    // so frames never recompose the screens; rapid taps retarget.
     var previousTabName by remember { mutableStateOf<String?>(null) }
     var tabDirection by remember { mutableStateOf(1) }
     val tabTransition = remember { Animatable(1f) }
@@ -928,7 +931,7 @@ private fun RaveStoreApp(
             tabTransition.snapTo(0f)
             tabTransition.animateTo(
                 1f,
-                tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                tween(durationMillis = 200, easing = FastOutSlowInEasing)
             )
             previousTabName = null
         }
@@ -1010,43 +1013,27 @@ private fun RaveStoreApp(
             val onTabRoute = route is Route.TabRoute
             Tab.entries.filter { it.name in visitedTabs }.forEach { t ->
                 val selected = tab == t
-                val isPrevious = t.name == previousTabName
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(
-                            when {
-                                selected -> 1f
-                                isPrevious -> 0.5f
-                                else -> 0f
-                            }
-                        )
-                        // Crossfade + directional slide/scale, all in
-                        // the layer phase: no layout, no recomposition
-                        // per frame, scroll state untouched. Hidden
-                        // while a sub-screen is open so the animated
-                        // background shows through it.
+                        .zIndex(if (selected) 1f else 0f)
+                        // Only the incoming tab animates: a short
+                        // fade with a small directional slide, all
+                        // in the layer phase (no layout, no
+                        // recomposition per frame, scroll state
+                        // untouched). The outgoing tab is already
+                        // hidden, so there is never text over text.
+                        // Hidden while a sub-screen is open so the
+                        // animated background shows through it.
                         .graphicsLayer {
-                            val progress = tabTransition.value
-                            when {
-                                !onTabRoute -> alpha = 0f
-                                selected -> {
-                                    alpha = progress
-                                    translationX = tabDirection *
-                                        (1f - progress) * 56.dp.toPx()
-                                    val scale = 0.985f + 0.015f * progress
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
-                                isPrevious -> {
-                                    alpha = 1f - progress
-                                    translationX = -tabDirection *
-                                        progress * 40.dp.toPx()
-                                    val scale = 1f - 0.01f * progress
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
-                                else -> alpha = 0f
+                            if (selected && onTabRoute) {
+                                val progress = tabTransition.value
+                                alpha = progress
+                                translationX = tabDirection *
+                                    (1f - progress) * 24.dp.toPx()
+                            } else {
+                                alpha = 0f
+                                translationX = 0f
                             }
                         }
                         .then(
@@ -5211,7 +5198,7 @@ private fun FloatingGlassTabBar(
                     } else {
                         Color.Transparent
                     },
-                    animationSpec = tween(260),
+                    animationSpec = tween(200),
                     label = "tabPill"
                 )
                 val contentColor by animateColorAsState(
@@ -5220,12 +5207,12 @@ private fun FloatingGlassTabBar(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    animationSpec = tween(260),
+                    animationSpec = tween(200),
                     label = "tabContent"
                 )
                 val iconScale by animateFloatAsState(
                     targetValue = if (selected) 1.12f else 1f,
-                    animationSpec = tween(260),
+                    animationSpec = tween(200),
                     label = "tabIconScale"
                 )
                 Column(
