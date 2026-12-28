@@ -18,8 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * no audio files in the APK. Each sound is a sine tone (or a short
  * two/three-note figure) with a smooth attack and exponential decay,
  * pre-rendered once into a PCM buffer and played at low volume.
- * Can be turned off in Settings; scroll ticks are throttled so fast
- * scrolling stays quiet. Playback happens on a background thread
+ * Can be turned off in Settings. Playback happens on a background thread
  * pool, never on the main thread.
  */
 object UiSounds {
@@ -28,9 +27,6 @@ object UiSounds {
 
     @Volatile
     var enabled: Boolean = true
-
-    @Volatile
-    private var lastScrollAt: Long = 0L
 
     private val playing = AtomicInteger(0)
 
@@ -41,7 +37,14 @@ object UiSounds {
     /** One note: sine gliding from [fromHz] to [toHz] over [millis]. */
     private class Note(val fromHz: Double, val toHz: Double, val millis: Int)
 
-    private class Sound(val notes: List<Note>, val amplitude: Double) {
+    private class Sound(
+        val notes: List<Note>,
+        val amplitude: Double,
+        /** Relative level of the 2nd harmonic (wood knock body). */
+        val harmonicRatio: Double = 0.0,
+        /** Exponential decay rate over the note (higher = shorter). */
+        val decay: Double = 3.0
+    ) {
         val durationMillis: Int = notes.sumOf { it.millis }
 
         /** Pre-rendered 16-bit mono PCM, rendered lazily on first use. */
@@ -66,8 +69,11 @@ object UiSounds {
                         val a = i.toDouble() / attackSamples
                         a * a * (3.0 - 2.0 * a)
                     } else 1.0
-                    val envelope = attack * exp(-3.0 * t)
-                    val sample = sin(phase) * envelope * amplitude
+                    val envelope = attack * exp(-decay * t)
+                    val wave = (sin(phase) +
+                        harmonicRatio * sin(2.0 * phase)) /
+                        (1.0 + harmonicRatio)
+                    val sample = wave * envelope * amplitude
                     out[offset + i] = (sample * Short.MAX_VALUE)
                         .toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                         .toShort()
@@ -83,10 +89,16 @@ object UiSounds {
     // volume so loudness stays as before.
     // Orion-Store-like character: short soft blips, direction-aware
     // scroll glides (pitch rises scrolling up, falls scrolling down).
-    private val tapSound = Sound(listOf(Note(420.0, 140.0, 60)), 0.10)
-    private val tabSound = Sound(listOf(Note(380.0, 520.0, 70)), 0.08)
-    private val scrollUpSound = Sound(listOf(Note(500.0, 300.0, 40)), 0.05)
-    private val scrollDownSound = Sound(listOf(Note(500.0, 300.0, 40)), 0.05)
+    // Deep wood knock ("derin tahta"): ~500 Hz fundamental + quiet
+    // 1000 Hz harmonic, fast exponential decay, low volume.
+    private val tapSound = Sound(
+        listOf(Note(500.0, 500.0, 90)), 0.055,
+        harmonicRatio = 0.3, decay = 6.3
+    )
+    private val tabSound = Sound(
+        listOf(Note(600.0, 600.0, 90)), 0.05,
+        harmonicRatio = 0.3, decay = 6.3
+    )
     private val favoriteSound = Sound(
         listOf(Note(880.0, 880.0, 130), Note(1318.0, 1318.0, 150)), 0.10
     )
@@ -105,7 +117,7 @@ object UiSounds {
      */
     fun init(@Suppress("UNUSED_PARAMETER") context: Context) {
         executor.execute {
-            listOf(tapSound, tabSound, scrollUpSound, scrollDownSound, favoriteSound, doneSound)
+            listOf(tapSound, tabSound, favoriteSound, doneSound)
                 .forEach { it.pcm }
         }
     }
@@ -158,16 +170,6 @@ object UiSounds {
     fun favorite() = play(favoriteSound)
     fun done() = play(doneSound)
 
-    /**
-     * Very quiet direction-aware tick while scrolling, throttled to
-     * at most ~11 times a second so fast flings stay gentle.
-     */
-    fun scrollTick(down: Boolean) {
-        val now = System.currentTimeMillis()
-        if (now - lastScrollAt < 90L) return
-        lastScrollAt = now
-        play(if (down) scrollDownSound else scrollUpSound)
-    }
 }
 
 /**

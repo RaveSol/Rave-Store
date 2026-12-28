@@ -42,7 +42,8 @@ object WhatsNew {
                 "Theme presets (AMOLED, Graphite, Midnight, Deep Purple, Forest, Light) and 4 new accent colors",
                 "Redesigned Settings with grouped sections",
                 "Discover sections now rotate daily, so the home screen changes every day",
-                "New Other tab with built-in tools: APK extractor, QR share, device info and app sorter",
+                "Popular in each category rows on Discover (Tools, Media, Security and more)",
+                "New Other tab with built-in tools: APK extractor, QR share, device info and a batch uninstaller you can sort by size or date",
                 "Wi-Fi QR scanner: scan a Wi-Fi QR code with the camera or from the gallery and see its password"
             ),
             newTr = listOf(
@@ -51,18 +52,21 @@ object WhatsNew {
                 "Tema presetleri (AMOLED, Grafit, Gece Mavisi, Derin Mor, Orman, Açık) ve 4 yeni vurgu rengi",
                 "Gruplu bölümlerle yenilenmiş Ayarlar ekranı",
                 "Keşfet bölümleri artık her gün değişiyor, ana ekran her gün farklı",
-                "Kendi araçlarıyla yeni Diğer sekmesi: APK çıkarıcı, QR ile paylaş, cihaz bilgisi ve uygulama sıralayıcı",
+                "Keşfet'te kategori başına popüler uygulamalar (Araçlar, Medya, Güvenlik ve daha fazlası)",
+                "Kendi araçlarıyla yeni Diğer sekmesi: APK çıkarıcı, QR ile paylaş, cihaz bilgisi ve boyuta/tarihe göre sıralanabilen toplu kaldırıcı",
                 "Wi-Fi QR tarayıcı: Wi-Fi QR kodunu kamerayla veya galeriden tara, şifresini gör"
             ),
             fixEn = listOf(
                 "Update checks no longer blame the GitHub limit when it is not exhausted",
                 "Performance improvements: smoother scrolling and a lighter animated background",
-                "Smooth animated transitions when switching tabs"
+                "Smooth animated transitions when switching tabs",
+                "Batch uninstaller can show real total app sizes (app + data + cache) with usage access"
             ),
             fixTr = listOf(
                 "Güncelleme kontrolleri artık sınır dolmamışken GitHub sınırını suçlamıyor",
                 "Performans iyileştirmeleri: daha akıcı kaydırma ve daha hafif animasyonlu arka plan",
-                "Sekmeler arası geçişte akıcı animasyon"
+                "Sekmeler arası geçişte akıcı animasyon",
+                "Toplu kaldırıcı, kullanım erişimiyle gerçek toplam boyutları (uygulama + veri + önbellek) gösterebiliyor"
             )
         ),
         notes(

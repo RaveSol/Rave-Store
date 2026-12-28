@@ -37,6 +37,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -410,21 +412,6 @@ private class DotGrid {
     }
 }
 
-/** One tiny tick only when the list scrolls back to the very top. */
-@Composable
-private fun ScrollTickEffect(state: LazyListState) {
-    LaunchedEffect(state) {
-        var wasAtTop = state.firstVisibleItemIndex == 0 &&
-            state.firstVisibleItemScrollOffset == 0
-        snapshotFlow {
-            state.firstVisibleItemIndex == 0 &&
-                state.firstVisibleItemScrollOffset == 0
-        }.collect { atTop ->
-            if (atTop && !wasAtTop) UiSounds.scrollTick(down = false)
-            wasAtTop = atTop
-        }
-    }
-}
 
 class MainActivity : ComponentActivity() {
 
@@ -435,6 +422,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Content (and the dot background) runs behind the system
+        // bars and the floating tab pill: no opaque strips.
+        enableEdgeToEdge()
         UiSounds.init(applicationContext)
         setContent {
             val context = LocalContext.current
@@ -487,22 +477,6 @@ class MainActivity : ComponentActivity() {
                                     settings = preview.copy(onboardingDone = false)
                                 },
                                 onFinish = { finished ->
-                                    // Fresh install: mark this version's
-                                    // What's New notes as seen, so the
-                                    // dialog only appears after a real
-                                    // update (RaveStoreApp first composes
-                                    // right after onboarding finishes).
-                                    try {
-                                        @Suppress("DEPRECATION")
-                                        val currentCode = context.packageManager
-                                            .getPackageInfo(context.packageName, 0)
-                                            .versionCode
-                                        SettingsStore.saveLastSeenVersionCode(
-                                            context, currentCode
-                                        )
-                                    } catch (e: Exception) {
-                                        // Never block setup over release notes.
-                                    }
                                     updateSettings(finished.copy(onboardingDone = true))
                                 }
                             )
@@ -638,15 +612,8 @@ private fun RaveStoreApp(
             val lastSeen = SettingsStore.loadLastSeenVersionCode(context)
             if (currentCode > lastSeen) {
                 if (settings.onboardingDone) {
-                    val notes = WhatsNew.forUpdate(lastSeen, currentCode)
-                    if (notes.isEmpty()) {
-                        // No notes written for this version: record it
-                        // as seen instead of re-checking every launch.
-                        SettingsStore.saveLastSeenVersionCode(context, currentCode)
-                    } else {
-                        whatsNew = notes
-                        whatsNewVersionCode = currentCode
-                    }
+                    whatsNew = WhatsNew.forUpdate(lastSeen, currentCode)
+                    whatsNewVersionCode = currentCode
                 } else {
                     SettingsStore.saveLastSeenVersionCode(context, currentCode)
                 }
@@ -948,13 +915,18 @@ private fun RaveStoreApp(
     // so frames never recompose the screens; rapid taps retarget.
     var previousTabName by remember { mutableStateOf<String?>(null) }
     var tabDirection by remember { mutableStateOf(1) }
-    val tabTransition = remember { Animatable(1f) }
-    LaunchedEffect(tabName) {
-        if (previousTabName != null && previousTabName != tabName) {
-            tabTransition.snapTo(0f)
+    // A fresh Animatable per tab, starting at 0 synchronously on the
+    // first frame of the new tab. (Reusing one Animatable and
+    // snapTo(0) in LaunchedEffect flashed the new tab fully visible
+    // for a frame, then invisible, then fading in: the glitch.)
+    val tabTransition = remember(tabName) {
+        Animatable(if (previousTabName == null) 1f else 0f)
+    }
+    LaunchedEffect(tabTransition) {
+        if (tabTransition.value < 1f) {
             tabTransition.animateTo(
                 1f,
-                tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                tween(durationMillis = 220, easing = FastOutSlowInEasing)
             )
             previousTabName = null
         }
@@ -1008,7 +980,7 @@ private fun RaveStoreApp(
             }
         },
         bottomBar = {
-            Column {
+            Column(modifier = Modifier.navigationBarsPadding()) {
                 // Download mini bar + finished popup, above the tab bar
                 DownloadOverlay()
                 FloatingGlassTabBar(
@@ -1023,10 +995,21 @@ private fun RaveStoreApp(
             }
         }
     ) { padding ->
+        val onTabRouteContent = route is Route.TabRoute
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(
+                    top = padding.calculateTopPadding(),
+                    // Tab content scrolls behind the floating pill
+                    // (lists carry extra bottom padding); sub-screens
+                    // keep the inset so their bottom buttons stay clear.
+                    bottom = if (onTabRouteContent) {
+                        0.dp
+                    } else {
+                        padding.calculateBottomPadding()
+                    }
+                )
         ) {
             // Keep-alive tabs: each tab is composed the first time it
             // is opened and then kept in the composition (hidden
@@ -1050,10 +1033,12 @@ private fun RaveStoreApp(
                         // animated background shows through it.
                         .graphicsLayer {
                             if (selected && onTabRoute) {
+                                // Slide only, no alpha: fading text
+                                // over the dot background shimmers.
                                 val progress = tabTransition.value
-                                alpha = progress
+                                alpha = 1f
                                 translationX = tabDirection *
-                                    (1f - progress) * 24.dp.toPx()
+                                    (1f - progress) * 32.dp.toPx()
                             } else {
                                 alpha = 0f
                                 translationX = 0f
@@ -1061,22 +1046,7 @@ private fun RaveStoreApp(
                         }
                         .then(
                             if (selected) {
-                                // Consume taps on empty areas so they
-                                // cannot fall through to the fading-out
-                                // tab underneath during the transition.
-                                Modifier.pointerInput(Unit) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            awaitPointerEvent(
-                                                PointerEventPass.Final
-                                            ).changes.forEach { change ->
-                                                if (!change.isConsumed) {
-                                                    change.consume()
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                Modifier
                             } else {
                                 Modifier.clearAndSetSemantics { }
                             }
@@ -1942,12 +1912,27 @@ private fun DiscoverScreen(
             .sortedByDescending { it.value }
     }
     val featuredRows = remember(featured) { featured.chunked(2) }
+    // One "popular in <category>" row per category with enough apps.
+    // No star counts in the catalog, so popularity = popular flag,
+    // then featured, then name. Stable order (not daily-rotated).
+    val categoryPopular = remember(apps) {
+        apps.groupBy { it.category }
+            .filterValues { it.size >= 4 }
+            .entries
+            .sortedByDescending { it.value.size }
+            .map { (category, categoryApps) ->
+                category to categoryApps.sortedWith(
+                    compareByDescending<CatalogApp> { it.popular }
+                        .thenByDescending { it.featured }
+                        .thenBy { it.name.lowercase() }
+                ).take(12)
+            }
+    }
     val firstApps = remember(apps) { apps.take(10) }
     val listState = rememberLazyListState()
-    ScrollTickEffect(listState)
     var showAllPopular by remember { mutableStateOf(false) }
 
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
         // Search first, right at the top: tapping it opens Search
         // with the keyboard ready.
         item {
@@ -2407,6 +2392,35 @@ private fun DiscoverScreen(
         }
 
         // All apps (first 10, the rest under Search)
+        // Popular apps per category (Music, Tools, ...)
+        items(
+            categoryPopular,
+            key = { "catpop-${it.first}" },
+            contentType = { "categorySection" }
+        ) { (category, categoryApps) ->
+            Column {
+                SectionHeader(
+                    stringResource(
+                        R.string.section_popular_in_category,
+                        categoryLabel(category)
+                    ),
+                    onArrow = { onCategory(category) }
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(
+                        categoryApps,
+                        key = { "catpop-$category-${it.id}" },
+                        contentType = { "appCard" }
+                    ) { app ->
+                        AppTile(app = app, onClick = { onOpen(app) })
+                    }
+                }
+            }
+        }
+
         item { SectionHeader(stringResource(R.string.section_all_apps), onArrow = onSearchClick) }
         items(firstApps, key = { "all-${it.id}" }, contentType = { "appRow" }) { app ->
             AppRow(
@@ -2673,8 +2687,7 @@ private fun SearchScreen(
         }
 
         val resultsState = rememberLazyListState()
-        ScrollTickEffect(resultsState)
-        LazyColumn(state = resultsState, modifier = Modifier.fillMaxSize()) {
+        LazyColumn(state = resultsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
             if (filtered.isEmpty() && query.isBlank()) {
                 item {
                     Text(
@@ -2871,7 +2884,6 @@ private fun MyAppsScreen(
     val tasks by DownloadManager.tasks.collectAsState()
     var updateStatus by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    ScrollTickEffect(listState)
 
     val updates by remember {
         derivedStateOf {
@@ -2887,7 +2899,7 @@ private fun MyAppsScreen(
     }
     val anyDownloading = tasks.any { it.isActive }
 
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
         item {
             Row(
                 modifier = Modifier
@@ -3086,8 +3098,7 @@ private fun FavoritesScreen(
     onBack: () -> Unit
 ) {
     val listState = rememberLazyListState()
-    ScrollTickEffect(listState)
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 104.dp)) {
         item {
             Column(modifier = Modifier.padding(16.dp)) {
                 ScreenTopBar(stringResource(R.string.favorites), onBack)
@@ -5195,8 +5206,8 @@ private fun FloatingGlassTabBar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        surface.copy(alpha = 0.78f),
-                        surface.copy(alpha = 0.58f)
+                        surface.copy(alpha = 0.42f),
+                        surface.copy(alpha = 0.30f)
                     )
                 )
             )

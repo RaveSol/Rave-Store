@@ -1,6 +1,10 @@
 package app.ravestore
 
 import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.StorageStatsManager
+import android.os.Process
+import android.os.storage.StorageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -20,6 +24,10 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,6 +65,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -72,8 +81,10 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -126,12 +137,12 @@ import kotlinx.coroutines.withContext
 /* "Other" tab: Rave Store's own tools                                 */
 /* ------------------------------------------------------------------ */
 
-private enum class OtherTool { EXTRACTOR, QR, WIFI_QR, DEVICE, SORTER }
+private enum class OtherTool { EXTRACTOR, QR, WIFI_QR, DEVICE, UNINSTALLER }
 
 /**
  * The "Other" tab. Not a shortcut hub: tools built into the app
  * (APK extractor, QR share, Wi-Fi QR scanner, device info, app
- * sorter), each
+ * batch uninstaller with sorting), each
  * opening as a sub-screen with the same back behavior as Settings.
  */
 @Composable
@@ -172,7 +183,7 @@ internal fun OtherScreen(apps: List<CatalogApp>) {
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
-                    .padding(top = 20.dp, bottom = 24.dp)
+                    .padding(top = 20.dp, bottom = 104.dp)
             ) {
                 Text(
                     text = stringResource(R.string.other_title),
@@ -207,10 +218,10 @@ internal fun OtherScreen(apps: List<CatalogApp>) {
                         subtitle = stringResource(R.string.tool_device_desc)
                     ) { toolName = OtherTool.DEVICE.name }
                     ToolRow(
-                        icon = Icons.Filled.Sort,
-                        title = stringResource(R.string.tool_sorter),
-                        subtitle = stringResource(R.string.tool_sorter_desc)
-                    ) { toolName = OtherTool.SORTER.name }
+                        icon = Icons.Filled.DeleteSweep,
+                        title = stringResource(R.string.tool_uninstaller),
+                        subtitle = stringResource(R.string.tool_uninstaller_desc)
+                    ) { toolName = OtherTool.UNINSTALLER.name }
                 }
             }
             OtherTool.EXTRACTOR -> ApkExtractorScreen(onBack = { toolName = null })
@@ -233,7 +244,9 @@ internal fun OtherScreen(apps: List<CatalogApp>) {
             )
             OtherTool.WIFI_QR -> WifiQrScannerScreen(onBack = { toolName = null })
             OtherTool.DEVICE -> DeviceInfoScreen(onBack = { toolName = null })
-            OtherTool.SORTER -> AppSorterScreen(onBack = { toolName = null })
+            OtherTool.UNINSTALLER -> BatchUninstallerScreen(
+                onBack = { toolName = null }
+            )
         }
     }
 }
@@ -251,14 +264,66 @@ private data class DeviceApp(
     val splitDirs: List<String>,
     val sizeBytes: Long,
     val firstInstallTime: Long,
-    val lastUpdateTime: Long
+    val lastUpdateTime: Long,
+    /** Real total (app + data + cache); null without usage access. */
+    val totalSizeBytes: Long? = null
 ) {
     val isSplit: Boolean get() = splitDirs.isNotEmpty()
+    val displaySizeBytes: Long get() = totalSizeBytes ?: sizeBytes
+}
+
+/** True when the user granted usage access in system settings. */
+private fun hasUsageAccess(context: Context): Boolean = try {
+    val appOps = context.getSystemService(Context.APP_OPS_SERVICE)
+        as AppOpsManager
+    val mode = if (Build.VERSION.SDK_INT >= 29) {
+        appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName
+        )
+    }
+    mode == AppOpsManager.MODE_ALLOWED
+} catch (e: Exception) {
+    false
 }
 
 /** All installed packages with label/size, sorted by label. IO only. */
 private fun loadDeviceApps(context: Context): List<DeviceApp> {
     val pm = context.packageManager
+    // Real total sizes need user-granted usage access; without it
+    // totalSizeBytes stays null and the UI shows APK size + a banner.
+    val statsManager = if (hasUsageAccess(context)) {
+        try {
+            context.getSystemService(Context.STORAGE_STATS_SERVICE)
+                as StorageStatsManager
+        } catch (e: Exception) {
+            null
+        }
+    } else {
+        null
+    }
+    val statsCache = mutableMapOf<Int, Long?>()
+    fun totalSize(uid: Int): Long? {
+        val manager = statsManager ?: return null
+        return statsCache.getOrPut(uid) {
+            try {
+                val stats = manager.queryStatsForUid(
+                    StorageManager.UUID_DEFAULT, uid
+                )
+                stats.appBytes + stats.dataBytes + stats.cacheBytes
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
     return pm.getInstalledPackages(0).mapNotNull { info ->
         val appInfo = info.applicationInfo ?: return@mapNotNull null
         val sourceDir = appInfo.sourceDir ?: return@mapNotNull null
@@ -279,7 +344,8 @@ private fun loadDeviceApps(context: Context): List<DeviceApp> {
             splitDirs = splits,
             sizeBytes = size,
             firstInstallTime = info.firstInstallTime,
-            lastUpdateTime = info.lastUpdateTime
+            lastUpdateTime = info.lastUpdateTime,
+            totalSizeBytes = totalSize(appInfo.uid)
         )
     }.sortedBy { it.label.lowercase(Locale.getDefault()) }
 }
@@ -465,7 +531,7 @@ private fun ApkExtractorScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            top = 16.dp, bottom = 24.dp
+            top = 16.dp, bottom = 104.dp
         )
     ) {
         item {
@@ -565,7 +631,7 @@ private fun ApkExtractorScreen(onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = formatSize(app.sizeBytes),
+                                text = "APK " + formatSize(app.sizeBytes),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -664,7 +730,7 @@ private fun QrShareScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            top = 16.dp, bottom = 24.dp
+            top = 16.dp, bottom = 104.dp
         )
     ) {
         item {
@@ -763,7 +829,7 @@ private fun QrResultScreen(name: String, url: String, onBack: () -> Unit) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 16.dp, bottom = 24.dp),
+            .padding(top = 16.dp, bottom = 104.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -1003,7 +1069,7 @@ private fun DeviceInfoScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 16.dp, bottom = 24.dp)
+            .padding(top = 16.dp, bottom = 104.dp)
     ) {
         ScreenTopBar(stringResource(R.string.tool_device), onBack)
         Spacer(modifier = Modifier.height(18.dp))
@@ -1139,34 +1205,117 @@ private fun formatDate(millis: Long): String =
     if (millis <= 0) "—" else DateFormat.getDateInstance(DateFormat.MEDIUM)
         .format(Date(millis))
 
-/**
- * Installed apps sorted by size/name/date. Size is the APK plus its
- * splits only: app data and cache sizes need the special
- * PACKAGE_USAGE_STATS access, so they are not included (the hint
- * says so). Tapping an app opens its system app-info page, where
- * the real total, cache clearing and uninstall live; the trash
- * button starts the normal Android uninstall flow directly.
- */
+/* ------------------------------------------------------------------ */
+/* 5. Batch Uninstaller (with sorting)                                                */
+/* ------------------------------------------------------------------ */
+
 @Composable
-private fun AppSorterScreen(onBack: () -> Unit) {
+private fun BatchUninstallerScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val allApps = rememberDeviceApps()
+    var refreshKey by remember { mutableStateOf(0) }
+    val allApps = rememberDeviceApps(refreshKey)
     var query by rememberSaveable { mutableStateOf("") }
-    var showSystem by rememberSaveable { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var sortName by rememberSaveable { mutableStateOf(SortMode.LARGEST.name) }
+    var usageAccess by remember { mutableStateOf(hasUsageAccess(context)) }
+    // Returning from the usage-access settings screen: re-check and
+    // reload so real total sizes appear without reopening the tool.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = hasUsageAccess(context)
+                if (granted != usageAccess) {
+                    usageAccess = granted
+                    refreshKey++
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val sort = SortMode.entries.firstOrNull { it.name == sortName }
         ?: SortMode.LARGEST
 
-    val visible = remember(allApps, query, showSystem, sort) {
+    // Uninstall queue: Android confirms each removal separately, so
+    // launch one ACTION_DELETE, wait for the return, then the next.
+    var queue by remember { mutableStateOf<List<DeviceApp>>(emptyList()) }
+    var current by remember { mutableStateOf<DeviceApp?>(null) }
+    var total by remember { mutableStateOf(0) }
+    var removed by remember { mutableStateOf(0) }
+    var skipped by remember { mutableStateOf(0) }
+    val running = current != null
+
+    var launchNext by remember { mutableStateOf<() -> Unit>({}) }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val finished = current
+        if (finished != null) {
+            val stillInstalled = try {
+                context.packageManager.getPackageInfo(finished.packageName, 0)
+                true
+            } catch (e: Exception) {
+                false
+            }
+            if (stillInstalled) skipped++ else removed++
+        }
+        val rest = queue.drop(1)
+        queue = rest
+        if (rest.isEmpty()) {
+            current = null
+            selected = emptySet()
+            refreshKey++
+            AppMessages.show(
+                context.getString(R.string.uninstaller_done, removed, skipped)
+            )
+        } else {
+            launchNext()
+        }
+    }
+    launchNext = {
+        val next = queue.firstOrNull()
+        if (next != null) {
+            current = next
+            try {
+                launcher.launch(
+                    Intent(
+                        Intent.ACTION_DELETE,
+                        Uri.parse("package:${next.packageName}")
+                    )
+                )
+            } catch (e: Exception) {
+                // No uninstaller activity: count as skipped, move on.
+                skipped++
+                queue = queue.drop(1)
+                if (queue.isEmpty()) {
+                    current = null
+                    selected = emptySet()
+                    refreshKey++
+                    AppMessages.show(
+                        context.getString(
+                            R.string.uninstaller_done, removed, skipped
+                        )
+                    )
+                } else {
+                    launchNext()
+                }
+            }
+        }
+    }
+
+    // Selection is by package name, so it survives re-sorting.
+    val visible = remember(allApps, query, sort) {
         val filtered = allApps?.filter { app ->
-            (showSystem || !app.isSystem) &&
+            !app.isSystem &&
+                app.packageName != context.packageName &&
                 (query.isBlank() ||
                     app.label.contains(query, ignoreCase = true) ||
                     app.packageName.contains(query, ignoreCase = true))
         } ?: return@remember null
         when (sort) {
-            SortMode.LARGEST -> filtered.sortedByDescending { it.sizeBytes }
-            SortMode.SMALLEST -> filtered.sortedBy { it.sizeBytes }
+            SortMode.LARGEST -> filtered.sortedByDescending { it.displaySizeBytes }
+            SortMode.SMALLEST -> filtered.sortedBy { it.displaySizeBytes }
             SortMode.NAME -> filtered.sortedBy {
                 it.label.lowercase(Locale.getDefault())
             }
@@ -1174,202 +1323,256 @@ private fun AppSorterScreen(onBack: () -> Unit) {
             SortMode.OLDEST -> filtered.sortedBy { it.firstInstallTime }
         }
     }
-    val totalBytes = remember(visible) {
-        visible?.sumOf { it.sizeBytes } ?: 0L
-    }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            top = 16.dp, bottom = 24.dp
-        )
+            .padding(bottom = 96.dp)
     ) {
-        item {
-            ScreenTopBar(stringResource(R.string.tool_sorter), onBack)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.sorter_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                top = 16.dp, bottom = 16.dp
             )
-            Spacer(modifier = Modifier.height(14.dp))
-            ToolSearchField(query) { query = it }
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(SortMode.entries.toList(), key = { it.name }) { mode ->
-                    FilterChip(
-                        selected = sort == mode,
-                        onClick = {
-                            UiSounds.tap()
-                            sortName = mode.name
-                        },
-                        label = {
-                            Text(
-                                stringResource(
-                                    when (mode) {
-                                        SortMode.LARGEST -> R.string.sorter_largest
-                                        SortMode.SMALLEST -> R.string.sorter_smallest
-                                        SortMode.NAME -> R.string.sort_name
-                                        SortMode.RECENT -> R.string.sorter_recent
-                                        SortMode.OLDEST -> R.string.sorter_oldest
-                                    }
-                                )
-                            )
-                        }
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        ) {
+            item {
+                ScreenTopBar(stringResource(R.string.tool_uninstaller), onBack)
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = stringResource(R.string.extractor_show_system),
+                    text = stringResource(R.string.uninstaller_hint),
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(checked = showSystem, onCheckedChange = { showSystem = it })
-            }
-            if (visible != null) {
-                Text(
-                    text = stringResource(
-                        R.string.sorter_summary,
-                        visible.size,
-                        formatBytes(totalBytes)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-        }
-        if (visible == null) {
-            item { ToolLoadingOrEmpty(loading = true) }
-        } else if (visible.isEmpty()) {
-            item { ToolLoadingOrEmpty(loading = false) }
-        } else {
-            items(
-                visible,
-                key = { it.packageName },
-                contentType = { "installedApp" }
-            ) { app ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                            UiSounds.tap()
-                            try {
-                                context.startActivity(
-                                    Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.parse("package:${app.packageName}")
+                Spacer(modifier = Modifier.height(14.dp))
+                ToolSearchField(query) { query = it }
+                if (!usageAccess) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = stringResource(
+                                    R.string.uninstaller_usage_hint
+                                ),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(onClick = {
+                                UiSounds.tap()
+                                try {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings
+                                                .ACTION_USAGE_ACCESS_SETTINGS
+                                        )
+                                    )
+                                } catch (e: Exception) {
+                                    AppMessages.show(
+                                        context.getString(
+                                            R.string.uninstaller_usage_failed
+                                        )
+                                    )
+                                }
+                            }) {
+                                Text(
+                                    stringResource(
+                                        R.string.uninstaller_usage_button
                                     )
                                 )
-                            } catch (e: Exception) {
-                                AppMessages.show(
-                                    context.getString(R.string.sorter_open_failed)
-                                )
-                            }
-                        }
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DeviceAppIcon(app.packageName)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = app.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = buildString {
-                                append(app.packageName)
-                                if (app.versionName.isNotBlank()) {
-                                    append(" · v").append(app.versionName)
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (app.isSystem || app.isSplit) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(top = 4.dp)
-                            ) {
-                                if (app.isSplit) {
-                                    MiniBadge(
-                                        stringResource(
-                                            R.string.extractor_split_badge
-                                        ),
-                                        MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (app.isSystem) {
-                                    MiniBadge(
-                                        stringResource(
-                                            R.string.extractor_system_badge
-                                        ),
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                             }
                         }
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = when (sort) {
-                                SortMode.RECENT -> formatDate(app.lastUpdateTime)
-                                SortMode.OLDEST -> formatDate(app.firstInstallTime)
-                                else -> formatBytes(app.sizeBytes)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SortMode.entries.toList(), key = { it.name }) { mode ->
+                        FilterChip(
+                            selected = sort == mode,
+                            onClick = {
+                                UiSounds.tap()
+                                sortName = mode.name
                             },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (mode) {
+                                            SortMode.LARGEST ->
+                                                R.string.sorter_largest
+                                            SortMode.SMALLEST ->
+                                                R.string.sorter_smallest
+                                            SortMode.NAME -> R.string.sort_name
+                                            SortMode.RECENT ->
+                                                R.string.sorter_recent
+                                            SortMode.OLDEST ->
+                                                R.string.sorter_oldest
+                                        }
+                                    )
+                                )
+                            }
                         )
-                        if (sort == SortMode.RECENT || sort == SortMode.OLDEST) {
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            if (visible == null) {
+                item { ToolLoadingOrEmpty(loading = true) }
+            } else if (visible.isEmpty()) {
+                item { ToolLoadingOrEmpty(loading = false) }
+            } else {
+                items(visible, key = { it.packageName }, contentType = { "installedApp" }) { app ->
+                    val checked = app.packageName in selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = !running) {
+                                UiSounds.tap()
+                                selected = if (checked) {
+                                    selected - app.packageName
+                                } else {
+                                    selected + app.packageName
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DeviceAppIcon(app.packageName)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = formatBytes(app.sizeBytes),
+                                text = app.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = app.packageName,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = when (sort) {
+                                    SortMode.RECENT ->
+                                        formatDate(app.lastUpdateTime)
+                                    SortMode.OLDEST ->
+                                        formatDate(app.firstInstallTime)
+                                    else -> formatBytes(app.displaySizeBytes)
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
-                        }
-                    }
-                    if (!app.isSystem && app.packageName != context.packageName) {
-                        IconButton(onClick = {
-                            UiSounds.tap()
-                            try {
-                                context.startActivity(
-                                    Intent(
-                                        Intent.ACTION_DELETE,
-                                        Uri.parse("package:${app.packageName}")
-                                    )
-                                )
-                            } catch (e: Exception) {
-                                AppMessages.show(
-                                    context.getString(R.string.sorter_open_failed)
+                            if (sort == SortMode.RECENT ||
+                                sort == SortMode.OLDEST
+                            ) {
+                                Text(
+                                    text = formatBytes(app.displaySizeBytes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
-                        }) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = stringResource(
-                                    R.string.sorter_uninstall
-                                ),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                if (!running) {
+                                    UiSounds.tap()
+                                    selected = if (isChecked) {
+                                        selected + app.packageName
+                                    } else {
+                                        selected - app.packageName
+                                    }
+                                }
+                            },
+                            enabled = !running
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom action area: progress while running, start button else.
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                if (running) {
+                    val doneCount = total - queue.size
+                    Text(
+                        text = stringResource(
+                            R.string.uninstaller_progress,
+                            doneCount + 1,
+                            total,
+                            current?.label ?: ""
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            if (total == 0) 0f else doneCount.toFloat() / total
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            // Stop after the current system dialog:
+                            // drop everything still queued behind it.
+                            UiSounds.tap()
+                            queue = queue.take(1)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.uninstaller_stop))
+                    }
+                } else {
+                    Text(
+                        text = stringResource(
+                            R.string.uninstaller_selected, selected.size
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            UiSounds.tap()
+                            val chosen = allApps.orEmpty()
+                                .filter { it.packageName in selected }
+                            if (chosen.isEmpty()) {
+                                AppMessages.show(
+                                    context.getString(R.string.uninstaller_none)
+                                )
+                            } else {
+                                queue = chosen
+                                total = chosen.size
+                                removed = 0
+                                skipped = 0
+                                launchNext()
+                            }
+                        },
+                        enabled = selected.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.DeleteSweep, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.uninstaller_start))
                     }
                 }
             }
@@ -1650,7 +1853,7 @@ private fun WifiQrScannerScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 16.dp, bottom = 24.dp)
+            .padding(top = 16.dp, bottom = 104.dp)
     ) {
         ScreenTopBar(stringResource(R.string.tool_wifi_qr), onBack)
         Spacer(modifier = Modifier.height(8.dp))

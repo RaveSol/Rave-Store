@@ -15,6 +15,12 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- Optional, user-granted in system settings: lets the batch
+         uninstaller show real total app sizes (app + data + cache)
+         instead of APK size only. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".RaveStoreApplication"
