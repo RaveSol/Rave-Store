@@ -487,6 +487,22 @@ class MainActivity : ComponentActivity() {
                                     settings = preview.copy(onboardingDone = false)
                                 },
                                 onFinish = { finished ->
+                                    // Fresh install: mark this version's
+                                    // What's New notes as seen, so the
+                                    // dialog only appears after a real
+                                    // update (RaveStoreApp first composes
+                                    // right after onboarding finishes).
+                                    try {
+                                        @Suppress("DEPRECATION")
+                                        val currentCode = context.packageManager
+                                            .getPackageInfo(context.packageName, 0)
+                                            .versionCode
+                                        SettingsStore.saveLastSeenVersionCode(
+                                            context, currentCode
+                                        )
+                                    } catch (e: Exception) {
+                                        // Never block setup over release notes.
+                                    }
                                     updateSettings(finished.copy(onboardingDone = true))
                                 }
                             )
@@ -622,8 +638,15 @@ private fun RaveStoreApp(
             val lastSeen = SettingsStore.loadLastSeenVersionCode(context)
             if (currentCode > lastSeen) {
                 if (settings.onboardingDone) {
-                    whatsNew = WhatsNew.forUpdate(lastSeen, currentCode)
-                    whatsNewVersionCode = currentCode
+                    val notes = WhatsNew.forUpdate(lastSeen, currentCode)
+                    if (notes.isEmpty()) {
+                        // No notes written for this version: record it
+                        // as seen instead of re-checking every launch.
+                        SettingsStore.saveLastSeenVersionCode(context, currentCode)
+                    } else {
+                        whatsNew = notes
+                        whatsNewVersionCode = currentCode
+                    }
                 } else {
                     SettingsStore.saveLastSeenVersionCode(context, currentCode)
                 }
@@ -925,18 +948,13 @@ private fun RaveStoreApp(
     // so frames never recompose the screens; rapid taps retarget.
     var previousTabName by remember { mutableStateOf<String?>(null) }
     var tabDirection by remember { mutableStateOf(1) }
-    // A fresh Animatable per tab, starting at 0 synchronously on the
-    // first frame of the new tab. (Reusing one Animatable and
-    // snapTo(0) in LaunchedEffect flashed the new tab fully visible
-    // for a frame, then invisible, then fading in: the glitch.)
-    val tabTransition = remember(tabName) {
-        Animatable(if (previousTabName == null) 1f else 0f)
-    }
-    LaunchedEffect(tabTransition) {
-        if (tabTransition.value < 1f) {
+    val tabTransition = remember { Animatable(1f) }
+    LaunchedEffect(tabName) {
+        if (previousTabName != null && previousTabName != tabName) {
+            tabTransition.snapTo(0f)
             tabTransition.animateTo(
                 1f,
-                tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                tween(durationMillis = 200, easing = FastOutSlowInEasing)
             )
             previousTabName = null
         }
@@ -1032,12 +1050,10 @@ private fun RaveStoreApp(
                         // animated background shows through it.
                         .graphicsLayer {
                             if (selected && onTabRoute) {
-                                // Slide only, no alpha: fading text
-                                // over the dot background shimmers.
                                 val progress = tabTransition.value
-                                alpha = 1f
+                                alpha = progress
                                 translationX = tabDirection *
-                                    (1f - progress) * 32.dp.toPx()
+                                    (1f - progress) * 24.dp.toPx()
                             } else {
                                 alpha = 0f
                                 translationX = 0f
@@ -1045,7 +1061,22 @@ private fun RaveStoreApp(
                         }
                         .then(
                             if (selected) {
-                                Modifier
+                                // Consume taps on empty areas so they
+                                // cannot fall through to the fading-out
+                                // tab underneath during the transition.
+                                Modifier.pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(
+                                                PointerEventPass.Final
+                                            ).changes.forEach { change ->
+                                                if (!change.isConsumed) {
+                                                    change.consume()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             } else {
                                 Modifier.clearAndSetSemantics { }
                             }
