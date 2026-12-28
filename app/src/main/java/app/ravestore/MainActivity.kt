@@ -925,13 +925,18 @@ private fun RaveStoreApp(
     // so frames never recompose the screens; rapid taps retarget.
     var previousTabName by remember { mutableStateOf<String?>(null) }
     var tabDirection by remember { mutableStateOf(1) }
-    val tabTransition = remember { Animatable(1f) }
-    LaunchedEffect(tabName) {
-        if (previousTabName != null && previousTabName != tabName) {
-            tabTransition.snapTo(0f)
+    // A fresh Animatable per tab, starting at 0 synchronously on the
+    // first frame of the new tab. (Reusing one Animatable and
+    // snapTo(0) in LaunchedEffect flashed the new tab fully visible
+    // for a frame, then invisible, then fading in: the glitch.)
+    val tabTransition = remember(tabName) {
+        Animatable(if (previousTabName == null) 1f else 0f)
+    }
+    LaunchedEffect(tabTransition) {
+        if (tabTransition.value < 1f) {
             tabTransition.animateTo(
                 1f,
-                tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                tween(durationMillis = 220, easing = FastOutSlowInEasing)
             )
             previousTabName = null
         }
@@ -1027,10 +1032,12 @@ private fun RaveStoreApp(
                         // animated background shows through it.
                         .graphicsLayer {
                             if (selected && onTabRoute) {
+                                // Slide only, no alpha: fading text
+                                // over the dot background shimmers.
                                 val progress = tabTransition.value
-                                alpha = progress
+                                alpha = 1f
                                 translationX = tabDirection *
-                                    (1f - progress) * 24.dp.toPx()
+                                    (1f - progress) * 32.dp.toPx()
                             } else {
                                 alpha = 0f
                                 translationX = 0f
