@@ -264,4 +264,24 @@
     <string name="self_update_text">Rave Store %1$s çıktı. Şimdi indirip kuralım mı?</string>
     <string name="self_update_now">Güncelle</string>
     <string name="self_update_later">Sonra</string>
+    <string name="signer_mismatch_title">Farklı imza anahtarı</string>
+    <string name="signer_mismatch_body">Yüklü %1$s kopyası, bu indirmeden farklı bir anahtarla imzalanmış. Android, mevcut uygulamanın üstüne kurmayı reddeder. Önce eski kopyayı kaldır ya da yine de kurmayı dene.</string>
+    <string name="signer_installed">Yüklü imza: %1$s</string>
+    <string name="signer_new">Yeni imza: %1$s</string>
+    <string name="apk_sha256">SHA-256: %1$s</string>
+    <string name="sha_copied">SHA-256 kopyalandı</string>
+    <string name="error_corrupt_apk">İndirilen dosya bozuk görünüyor, kurulamıyor. Tekrar indirmeyi dene.</string>
+    <string name="error_no_apk_in_bundle">Bu pakette kurulabilir APK parçası yok.</string>
+    <string name="install_anyway">Yine de kur</string>
+    <string name="uninstall_old">Eski uygulamayı kaldır</string>
+    <string name="action_cancel">Vazgeç</string>
+    <string name="install_success">Başarıyla kuruldu</string>
+    <string name="install_failed">Kurulum başarısız</string>
+    <string name="install_failed_detail">Kurulum başarısız: %1$s</string>
+    <string name="info_developer">Geliştirici</string>
+    <string name="info_abi">Mimari</string>
+    <string name="info_format">Format</string>
+    <string name="format_split_bundle">Split APK paketi</string>
+    <string name="filter_all">Tümü</string>
+    <string name="no_versions_in_filter">Bu filtrede sürüm yok.</string>
 </resources>

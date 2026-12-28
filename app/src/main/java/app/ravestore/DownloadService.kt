@@ -180,6 +180,28 @@ object DownloadNotifications {
         manager.notify(3000 + (appName.hashCode() and 0x3FF), notification)
     }
 
+    /** Split-bundle install outcome (session installs report async). */
+    fun showInstallResult(context: Context, message: String, success: Boolean) {
+        if (!canNotify(context)) return
+        ensureChannel(context)
+        val manager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(
+                if (success) android.R.drawable.stat_sys_download_done
+                else android.R.drawable.stat_notify_error
+            )
+            .setContentTitle(
+                LocaleHelper.wrap(context).getString(R.string.app_name)
+            )
+            .setContentText(message)
+            .setContentIntent(openAppIntent(context))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        manager.notify(4000, notification)
+    }
+
     fun cancelProgress(context: Context) {
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

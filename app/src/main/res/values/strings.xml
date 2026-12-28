@@ -270,4 +270,24 @@
     <string name="self_update_text">Rave Store %1$s is out. Download and install it now?</string>
     <string name="self_update_now">Update</string>
     <string name="self_update_later">Later</string>
+    <string name="signer_mismatch_title">Different signing key</string>
+    <string name="signer_mismatch_body">The installed copy of %1$s was signed with a different key than this download. Android will refuse to install it over the existing app. Uninstall the old copy first, or install anyway and let Android decide.</string>
+    <string name="signer_installed">Installed signer: %1$s</string>
+    <string name="signer_new">New signer: %1$s</string>
+    <string name="apk_sha256">SHA-256: %1$s</string>
+    <string name="sha_copied">SHA-256 copied</string>
+    <string name="error_corrupt_apk">The downloaded file looks corrupt and cannot be installed. Try downloading it again.</string>
+    <string name="error_no_apk_in_bundle">This bundle contains no installable APK parts.</string>
+    <string name="install_anyway">Install anyway</string>
+    <string name="uninstall_old">Uninstall old app</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="install_success">Installed successfully</string>
+    <string name="install_failed">Installation failed</string>
+    <string name="install_failed_detail">Installation failed: %1$s</string>
+    <string name="info_developer">Developer</string>
+    <string name="info_abi">Architecture</string>
+    <string name="info_format">Format</string>
+    <string name="format_split_bundle">Split APK bundle</string>
+    <string name="filter_all">All</string>
+    <string name="no_versions_in_filter">No versions in this filter.</string>
 </resources>

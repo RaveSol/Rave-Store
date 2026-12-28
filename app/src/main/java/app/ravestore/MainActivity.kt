@@ -525,6 +525,7 @@ private fun RaveStoreApp(
             }
         )
     }
+    InstallGateHost()
     var searchCategory by rememberSaveable { mutableStateOf("Tümü") }
     var catalogVersion by remember { mutableStateOf(0) }
 
@@ -974,6 +975,139 @@ private fun RaveStoreApp(
     }
 }
 
+
+/**
+ * Safety gate for every install: hashes and parses the downloaded
+ * file, warns clearly when its signing key differs from the
+ * installed copy (the "package conflicts" case), and only then
+ * launches the installer. Corrupt downloads get an error message
+ * instead of the system installer.
+ */
+@Composable
+private fun InstallGateHost() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val request by InstallFlow.requests.collectAsState()
+    var mismatch by remember { mutableStateOf<ApkSafety.Inspection?>(null) }
+
+    fun launch(inspection: ApkSafety.Inspection) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    ApkSafety.launchInstall(context, inspection)
+                }
+            } catch (e: Exception) {
+                AppMessages.show(e.localizedMessage(context))
+            }
+        }
+    }
+
+    LaunchedEffect(request?.id) {
+        val req = request ?: return@LaunchedEffect
+        mismatch = null
+        try {
+            val inspection = withContext(Dispatchers.IO) {
+                ApkSafety.inspect(context, req.file)
+            }
+            if (inspection.signerMismatch) {
+                mismatch = inspection
+            } else {
+                launch(inspection)
+                InstallFlow.clear(req.id)
+            }
+        } catch (e: Exception) {
+            AppMessages.show(e.localizedMessage(context))
+            InstallFlow.clear(req.id)
+        }
+    }
+
+    val inspection = mismatch
+    if (inspection != null) {
+        AlertDialog(
+            onDismissRequest = {
+                mismatch = null
+                request?.let { InstallFlow.clear(it.id) }
+            },
+            title = {
+                Text(stringResource(R.string.signer_mismatch_title))
+            },
+            text = {
+                Column {
+                    Text(
+                        stringResource(
+                            R.string.signer_mismatch_body,
+                            inspection.packageName
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        stringResource(
+                            R.string.signer_installed,
+                            inspection.installedSignerSha256
+                                .joinToString(", ") {
+                                    ApkSafety.shortHash(it)
+                                }
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        stringResource(
+                            R.string.signer_new,
+                            inspection.signerSha256
+                                .joinToString(", ") {
+                                    ApkSafety.shortHash(it)
+                                }
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        stringResource(
+                            R.string.apk_sha256,
+                            ApkSafety.shortHash(inspection.sha256)
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_DELETE,
+                                    Uri.parse(
+                                        "package:" +
+                                            inspection.packageName
+                                    )
+                                )
+                            )
+                        } catch (e: Exception) {
+                            // No uninstaller available; stay in dialog.
+                        }
+                    }) {
+                        Text(stringResource(R.string.uninstall_old))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    mismatch = null
+                    request?.let { InstallFlow.clear(it.id) }
+                    launch(inspection)
+                }) {
+                    Text(stringResource(R.string.install_anyway))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    mismatch = null
+                    request?.let { InstallFlow.clear(it.id) }
+                }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+}
+
 /**
  * Above the bottom bar: a thin progress bar for the active download,
  * and a popup that slides up for finished/failed downloads.
@@ -994,6 +1128,25 @@ private fun DownloadOverlay() {
         ) {
             lastDoneId = task.id
             UiSounds.done()
+        }
+    }
+
+    // SHA-256 of the finished file, shown in the popup so the
+    // user can verify the download; tapping copies the full hash.
+    var finishedSha by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(finished?.filePath, finished?.status) {
+        finishedSha = null
+        val task = finished
+        if (task != null && task.status == DownloadStatus.DONE &&
+            task.filePath != null
+        ) {
+            finishedSha = try {
+                withContext(Dispatchers.IO) {
+                    ApkSafety.sha256(File(task.filePath))
+                }
+            } catch (e: Exception) {
+                null
+            }
         }
     }
 
@@ -1048,6 +1201,38 @@ private fun DownloadOverlay() {
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val sha = finishedSha
+                            if (task.status == DownloadStatus.DONE &&
+                                sha != null
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.apk_sha256,
+                                        ApkSafety.shortHash(sha)
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.clickable {
+                                        val clipboard =
+                                            context.getSystemService(
+                                                Context.CLIPBOARD_SERVICE
+                                            ) as ClipboardManager
+                                        clipboard.setPrimaryClip(
+                                            ClipData.newPlainText(
+                                                "SHA-256", sha
+                                            )
+                                        )
+                                        AppMessages.show(
+                                            context.getString(
+                                                R.string.sha_copied
+                                            )
+                                        )
+                                    }
+                                )
+                            }
                         }
                         if (task.status == DownloadStatus.DONE) {
                             Button(
@@ -1056,7 +1241,7 @@ private fun DownloadOverlay() {
                                     if (!Installer.canInstall(context)) {
                                         Installer.openInstallPermissionSettings(context)
                                     } else if (task.filePath != null) {
-                                        Installer.launchInstall(context, File(task.filePath))
+                                        InstallFlow.request(File(task.filePath))
                                         DownloadManager.dismiss(task.id)
                                     }
                                 }
@@ -2784,6 +2969,8 @@ private fun DetailScreen(
     }
     var releasesLoading by remember(app.id) { mutableStateOf(false) }
     var releasesError by remember(app.id) { mutableStateOf<String?>(null) }
+    // 0 = all, 1 = stable only, 2 = pre-releases only
+    var versionFilter by remember(app.id) { mutableStateOf(0) }
     // Full-screen screenshot index, null = gallery closed
     var fullscreenShot by remember(app.id) { mutableStateOf<Int?>(null) }
     val installed = remember(app.id) { Installer.installedVersion(context, app.packageName) }
@@ -3146,7 +3333,7 @@ private fun DetailScreen(
                                     )
                                     Installer.openInstallPermissionSettings(context)
                                 } else {
-                                    Installer.launchInstall(context, File(task.filePath))
+                                    InstallFlow.request(File(task.filePath))
                                     DownloadManager.dismiss(task.id)
                                 }
                             }
@@ -3226,8 +3413,20 @@ private fun DetailScreen(
                             InfoRow(Icons.Filled.Event, stringResource(R.string.info_release_date), r.publishedAt.take(10))
                         }
                         InfoRow(Icons.Filled.Category, stringResource(R.string.info_category), categoryLabel(app.category))
+                        InfoRow(Icons.Filled.Work, stringResource(R.string.info_developer), app.owner)
                         InfoRow(Icons.Filled.Code, stringResource(R.string.info_repo), app.id)
                         InfoRow(Icons.Filled.Terminal, stringResource(R.string.info_file), r.apkName)
+                        val abi = abiLabel(r.apkName)
+                        if (abi != null) {
+                            InfoRow(Icons.Filled.Info, stringResource(R.string.info_abi), abi)
+                        }
+                        if (ApkSafety.isBundle(r.apkName)) {
+                            InfoRow(
+                                Icons.Filled.Storage,
+                                stringResource(R.string.info_format),
+                                stringResource(R.string.format_split_bundle)
+                            )
+                        }
                     }
                 }
 
@@ -3396,12 +3595,68 @@ private fun DetailScreen(
                         )
                     }
                     else -> {
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        ) {
+                            FilterChip(
+                                selected = versionFilter == 0,
+                                onClick = { versionFilter = 0 },
+                                label = {
+                                    Text(
+                                        stringResource(R.string.filter_all)
+                                    )
+                                }
+                            )
+                            FilterChip(
+                                selected = versionFilter == 1,
+                                onClick = { versionFilter = 1 },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            R.string.stable_label
+                                        )
+                                    )
+                                }
+                            )
+                            FilterChip(
+                                selected = versionFilter == 2,
+                                onClick = { versionFilter = 2 },
+                                label = {
+                                    Text(
+                                        stringResource(
+                                            R.string.prerelease_label
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                        val visibleOptions = releaseOptions!!.filter {
+                            when (versionFilter) {
+                                1 -> !it.prerelease
+                                2 -> it.prerelease
+                                else -> true
+                            }
+                        }
+                        if (visibleOptions.isEmpty()) {
+                            Text(
+                                text = stringResource(
+                                    R.string.no_versions_in_filter
+                                ),
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                modifier = Modifier.padding(
+                                    vertical = 20.dp
+                                )
+                            )
+                        }
                         LazyColumn(
                             modifier = Modifier.heightIn(max = 460.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(
-                                releaseOptions!!,
+                                visibleOptions,
                                 key = { "rel-${it.tag}-${it.publishedAt}" }
                             ) { option ->
                                 val selected = release?.tag == option.tag &&
@@ -3797,9 +4052,7 @@ private fun DownloadsScreen(
                                     if (!Installer.canInstall(context)) {
                                         Installer.openInstallPermissionSettings(context)
                                     } else if (task.filePath != null) {
-                                        Installer.launchInstall(
-                                            context, File(task.filePath)
-                                        )
+                                        InstallFlow.request(File(task.filePath))
                                         DownloadManager.dismiss(task.id)
                                     }
                                 }
@@ -3877,7 +4130,7 @@ private fun DownloadsScreen(
                             if (!Installer.canInstall(context)) {
                                 Installer.openInstallPermissionSettings(context)
                             } else {
-                                Installer.launchInstall(context, file)
+                                InstallFlow.request(file)
                             }
                         }
                         record.release.downloadUrl.isNotBlank() ->
@@ -3986,6 +4239,22 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
         ) {
             Text(stringResource(R.string.clear))
         }
+    }
+}
+
+/**
+ * CPU architecture named in an asset file name, or null when the
+ * name does not say (most single APKs). Never guessed.
+ */
+private fun abiLabel(fileName: String): String? {
+    val lower = fileName.lowercase()
+    return when {
+        "arm64" in lower -> "arm64-v8a"
+        "armeabi-v7a" in lower || "arm-v7" in lower -> "armeabi-v7a"
+        "x86_64" in lower -> "x86_64"
+        "x86" in lower -> "x86"
+        "universal" in lower -> "Universal"
+        else -> null
     }
 }
 

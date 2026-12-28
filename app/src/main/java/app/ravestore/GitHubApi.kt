@@ -628,7 +628,7 @@ object GitHubApi {
             ?: throw LocalizedException(R.string.error_no_files)
         val candidates = mutableListOf<Triple<String, Long, String>>()
         val linkRegex = Regex(
-            """href="(/[^"]+/releases/download/[^"]+\.apk)"""",
+            """href="(/[^"]+/releases/download/[^"]+\.(?:apk|apkm|xapk|apks))"""",
             RegexOption.IGNORE_CASE
         )
         for (match in linkRegex.findAll(html)) {
@@ -868,8 +868,8 @@ object GitHubApi {
     }
 
     /**
-     * APK choice: debug APKs are skipped; arm64-v8a > universal >
-     * no-ABI > the rest. Returns (file name, size, download URL).
+     * APK choice: debug builds are skipped; arm64-v8a > universal >
+     * no-ABI > the rest. Split bundles are a fallback only. Returns (file name, size, download URL).
      */
     private fun pickApk(assets: org.json.JSONArray): Triple<String, Long, String>? {
         val candidates = mutableListOf<Triple<String, Long, String>>()
@@ -898,12 +898,18 @@ object GitHubApi {
                 else -> 50
             }
         }
-        return assets
-            .filter {
-                it.first.lowercase().endsWith(".apk") &&
-                    "debug" !in it.first.lowercase()
-            }
+        val usable = assets.filter {
+            "debug" !in it.first.lowercase()
+        }
+        // A single APK is always preferred; a split bundle
+        // (.apkm/.xapk/.apks) is only picked when the release has
+        // no suitable single APK.
+        return usable
+            .filter { it.first.lowercase().endsWith(".apk") }
             .maxByOrNull { score(it.first) }
+            ?: usable
+                .filter { ApkSafety.isBundle(it.first) }
+                .maxByOrNull { score(it.first) }
     }
 
     /**
