@@ -1,0 +1,16 @@
+A lot of good Android apps only release APKs on GitHub. Keeping them updated by hand means checking repo after repo, downloading files, and installing them one by one. Rave Store does that in one place.
+
+Browse a curated catalog of GitHub apps, search all of GitHub for anything with an APK in its releases, install it, and get told when a new version is out.
+
+• Curated catalog with icons, categories and descriptions — browsing works offline
+• Real GitHub search, not just the catalog
+• Version picker on every app page, including older and pre-releases
+• Background downloads with progress notifications
+• Update checks for your installed apps, with "update all"
+• Favorites, collections and download history
+• APK signature and SHA-256 checks before installing
+• Split APK (APKM/XAPK) support
+• AMOLED black theme, 10 languages, only 2.2 MB
+• Free and open source (GPL-3.0), no account needed
+
+Still early, so expect rough edges.

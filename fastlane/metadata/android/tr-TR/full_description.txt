@@ -1,0 +1,16 @@
+Birçok iyi Android uygulaması APK'sını sadece GitHub'da yayınlıyor. Bunları elle güncel tutmak repo repo gezip dosya indirip tek tek kurmak demek. Rave Store bunu tek yerden yapıyor.
+
+Seçilmiş GitHub uygulamaları kataloğuna göz at, APK yayınlayan her şeyi GitHub'da ara, kur ve yeni sürüm çıkınca haber al.
+
+• İkon, kategori ve açıklamalarla seçilmiş katalog — çevrimdışı da çalışır
+• Sadece katalog değil, gerçek GitHub araması
+• Her uygulama sayfasında sürüm seçici (eski ve ön sürümler dahil)
+• İlerleme bildirimli arka plan indirmeleri
+• Kurulu uygulamalar için güncelleme kontrolü ve "tümünü güncelle"
+• Favoriler, koleksiyonlar ve indirme geçmişi
+• Kurulum öncesi APK imza ve SHA-256 kontrolü
+• Split APK (APKM/XAPK) desteği
+• AMOLED siyah tema, 10 dil, sadece 2.2 MB
+• Ücretsiz ve açık kaynak (GPL-3.0), hesap gerekmez
+
+Hâlâ erken aşamada, pürüzler olabilir.
