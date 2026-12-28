@@ -525,6 +525,79 @@ private fun RaveStoreApp(
             }
         )
     }
+    // What's New: after an update, show the notes for every version
+    // since the one the user last saw. Fresh installs skip it.
+    var whatsNew by remember { mutableStateOf<List<ReleaseNotes>>(emptyList()) }
+    var whatsNewVersionCode by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            @Suppress("DEPRECATION")
+            val currentCode = info.versionCode
+            val lastSeen = SettingsStore.loadLastSeenVersionCode(context)
+            if (currentCode > lastSeen) {
+                if (settings.onboardingDone) {
+                    whatsNew = WhatsNew.forUpdate(lastSeen, currentCode)
+                    whatsNewVersionCode = currentCode
+                } else {
+                    SettingsStore.saveLastSeenVersionCode(context, currentCode)
+                }
+            }
+        } catch (e: Exception) {
+            // Never block startup over release notes.
+        }
+    }
+    if (whatsNew.isNotEmpty()) {
+        val dismissWhatsNew = {
+            SettingsStore.saveLastSeenVersionCode(context, whatsNewVersionCode)
+            whatsNew = emptyList()
+        }
+        AlertDialog(
+            onDismissRequest = dismissWhatsNew,
+            title = { Text(stringResource(R.string.whats_new_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    whatsNew.forEach { notes ->
+                        Text(
+                            text = "v" + notes.versionName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (notes.newItems.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.whats_new_new),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            notes.newItems.forEach { item ->
+                                Text(text = "•  " + item, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        if (notes.fixItems.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.whats_new_fixes),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            notes.fixItems.forEach { item ->
+                                Text(text = "•  " + item, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = dismissWhatsNew) {
+                    Text(stringResource(R.string.whats_new_ok))
+                }
+            }
+        )
+    }
     InstallGateHost()
     var searchCategory by rememberSaveable { mutableStateOf("Tümü") }
     var catalogVersion by remember { mutableStateOf(0) }

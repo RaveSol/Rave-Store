@@ -270,6 +270,10 @@
     <string name="self_update_text">Rave Store %1$s is out. Download and install it now?</string>
     <string name="self_update_now">Update</string>
     <string name="self_update_later">Later</string>
+    <string name="whats_new_title">What\'s New</string>
+    <string name="whats_new_new">New</string>
+    <string name="whats_new_fixes">Fixes</string>
+    <string name="whats_new_ok">Got it</string>
     <string name="signer_mismatch_title">Different signing key</string>
     <string name="signer_mismatch_body">The installed copy of %1$s was signed with a different key than this download. Android will refuse to install it over the existing app. Uninstall the old copy first, or install anyway and let Android decide.</string>
     <string name="signer_installed">Installed signer: %1$s</string>

@@ -264,6 +264,10 @@
     <string name="self_update_text">Rave Store %1$s çıktı. Şimdi indirip kuralım mı?</string>
     <string name="self_update_now">Güncelle</string>
     <string name="self_update_later">Sonra</string>
+    <string name="whats_new_title">Yenilikler</string>
+    <string name="whats_new_new">Yeni</string>
+    <string name="whats_new_fixes">Düzeltmeler</string>
+    <string name="whats_new_ok">Tamam</string>
     <string name="signer_mismatch_title">Farklı imza anahtarı</string>
     <string name="signer_mismatch_body">Yüklü %1$s kopyası, bu indirmeden farklı bir anahtarla imzalanmış. Android, mevcut uygulamanın üstüne kurmayı reddeder. Önce eski kopyayı kaldır ya da yine de kurmayı dene.</string>
     <string name="signer_installed">Yüklü imza: %1$s</string>

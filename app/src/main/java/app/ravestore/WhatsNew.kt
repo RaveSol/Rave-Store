@@ -1,0 +1,95 @@
+package app.ravestore
+
+import java.util.Locale
+
+/** One release's notes, shown in the "What's New" dialog after an update. */
+data class ReleaseNotes(
+    val versionCode: Int,
+    val versionName: String,
+    val newItems: List<String>,
+    val fixItems: List<String>
+)
+
+/**
+ * Built-in changelog. Add an entry here for every release; the dialog
+ * shows every entry newer than the version the user last saw.
+ */
+object WhatsNew {
+
+    private fun tr(): Boolean = Locale.getDefault().language == "tr"
+
+    private fun notes(
+        versionCode: Int,
+        versionName: String,
+        newEn: List<String>,
+        newTr: List<String>,
+        fixEn: List<String>,
+        fixTr: List<String>
+    ): ReleaseNotes = ReleaseNotes(
+        versionCode = versionCode,
+        versionName = versionName,
+        newItems = if (tr()) newTr else newEn,
+        fixItems = if (tr()) fixTr else fixEn
+    )
+
+    private fun all(): List<ReleaseNotes> = listOf(
+        notes(
+            versionCode = 21,
+            versionName = "1.2.0",
+            newEn = listOf(
+                "What's New screen: after every update you now see what changed, split into New and Fixes"
+            ),
+            newTr = listOf(
+                "What's New ekranı: her güncellemeden sonra neler değiştiğini artık görüyorsun, Yeni ve Düzeltmeler diye ayrılmış"
+            ),
+            fixEn = emptyList(),
+            fixTr = emptyList()
+        ),
+        notes(
+            versionCode = 20,
+            versionName = "1.1.2",
+            newEn = emptyList(),
+            newTr = emptyList(),
+            fixEn = listOf("UI sounds replaced with a softer deep-pop sound"),
+            fixTr = listOf("Arayüz sesleri daha yumuşak derin pop sesiyle değiştirildi")
+        ),
+        notes(
+            versionCode = 19,
+            versionName = "1.1.1",
+            newEn = listOf(
+                "APK signature and SHA-256 checks before installing",
+                "Split APK (APKM/XAPK) support",
+                "Developer and architecture info on app pages",
+                "Stable / pre-release filter in the version picker"
+            ),
+            newTr = listOf(
+                "Kurulum öncesi APK imza ve SHA-256 kontrolü",
+                "Split APK (APKM/XAPK) desteği",
+                "Uygulama sayfalarında geliştirici ve mimari bilgisi",
+                "Sürüm seçicide kararlı / ön sürüm filtresi"
+            ),
+            fixEn = listOf(
+                "UI sounds are much quieter now, with a small tick when you reach the top",
+                "Warning when an update is signed with a different key"
+            ),
+            fixTr = listOf(
+                "Arayüz sesleri artık çok daha kısık, en üste çıkınca küçük bir tık sesi var",
+                "Güncelleme farklı anahtarla imzalanmışsa uyarı"
+            )
+        )
+    )
+
+    /**
+     * Notes for versions in (lastSeenVersionCode, currentVersionCode],
+     * newest first. A lastSeen of 0 (first run with this feature)
+     * shows the three most recent releases.
+     */
+    fun forUpdate(lastSeenVersionCode: Int, currentVersionCode: Int): List<ReleaseNotes> {
+        val entries = all().filter { it.versionCode <= currentVersionCode }
+        return if (lastSeenVersionCode <= 0) {
+            entries.take(3)
+        } else {
+            entries.filter { it.versionCode > lastSeenVersionCode }
+        }
+    }
+}

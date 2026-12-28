@@ -61,6 +61,7 @@ object SettingsStore {
     private const val KEY_LAST_UPDATE_CHECK = "last_update_check_at"
     private const val KEY_SOUND = "sound_enabled"
     private const val KEY_ANIMATED_BG = "animated_background"
+    private const val KEY_LAST_SEEN_VERSION = "last_seen_version_code"
     private const val KEY_GITHUB_TOKEN = "github_token"
     private const val KEY_RATE_LIMIT = "rate_limit"
     private const val KEY_RATE_REMAINING = "rate_remaining"
@@ -104,6 +105,18 @@ object SettingsStore {
      * full settings save so finishing a check does not recompose the
      * whole UI.
      */
+    /** Version code whose What's New notes the user already saw; 0 = never. */
+    fun loadLastSeenVersionCode(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(KEY_LAST_SEEN_VERSION, 0)
+
+    fun saveLastSeenVersionCode(context: Context, versionCode: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_LAST_SEEN_VERSION, versionCode)
+            .apply()
+    }
+
     fun saveLastUpdateCheck(context: Context, atMillis: Long) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
