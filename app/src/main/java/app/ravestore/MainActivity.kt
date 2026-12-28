@@ -417,22 +417,6 @@ class MainActivity : ComponentActivity() {
                                     settings = preview.copy(onboardingDone = false)
                                 },
                                 onFinish = { finished ->
-                                    // Fresh install: mark this version's
-                                    // What's New notes as seen, so the
-                                    // dialog only appears after a real
-                                    // update (RaveStoreApp first composes
-                                    // right after onboarding finishes).
-                                    try {
-                                        @Suppress("DEPRECATION")
-                                        val currentCode = context.packageManager
-                                            .getPackageInfo(context.packageName, 0)
-                                            .versionCode
-                                        SettingsStore.saveLastSeenVersionCode(
-                                            context, currentCode
-                                        )
-                                    } catch (e: Exception) {
-                                        // Never block setup over release notes.
-                                    }
                                     updateSettings(finished.copy(onboardingDone = true))
                                 }
                             )
@@ -568,15 +552,8 @@ private fun RaveStoreApp(
             val lastSeen = SettingsStore.loadLastSeenVersionCode(context)
             if (currentCode > lastSeen) {
                 if (settings.onboardingDone) {
-                    val notes = WhatsNew.forUpdate(lastSeen, currentCode)
-                    if (notes.isEmpty()) {
-                        // No notes written for this version: record it
-                        // as seen instead of re-checking every launch.
-                        SettingsStore.saveLastSeenVersionCode(context, currentCode)
-                    } else {
-                        whatsNew = notes
-                        whatsNewVersionCode = currentCode
-                    }
+                    whatsNew = WhatsNew.forUpdate(lastSeen, currentCode)
+                    whatsNewVersionCode = currentCode
                 } else {
                     SettingsStore.saveLastSeenVersionCode(context, currentCode)
                 }
@@ -1782,17 +1759,27 @@ private fun DiscoverScreen(
     val favoriteApps = remember(apps, settings.favorites) {
         apps.filter { it.id in settings.favorites }
     }
-    val featured = remember(apps) { apps.filter { it.featured } }
-    val popular = remember(apps) { apps.filter { it.popular } }
-    val fresh = remember(apps) {
-        apps.filter { !it.featured && !it.popular }.take(14)
-            .ifEmpty { apps.take(14) }
+    // Daily rotation: sections reshuffle once a day (seeded by the
+    // date, so they stay stable within the day and change tomorrow).
+    // Popular is a ranking, so it stays fixed.
+    val daySeed = remember {
+        java.time.LocalDate.now().toEpochDay()
     }
-    val forYou = remember(apps, settings.interestCategories) {
+    val featured = remember(apps, daySeed) {
+        apps.filter { it.featured }.shuffled(Random(daySeed))
+    }
+    val popular = remember(apps) { apps.filter { it.popular } }
+    val fresh = remember(apps, daySeed) {
+        apps.filter { !it.featured && !it.popular }
+            .shuffled(Random(daySeed + 1)).take(14)
+            .ifEmpty { apps.shuffled(Random(daySeed + 1)).take(14) }
+    }
+    val forYou = remember(apps, settings.interestCategories, daySeed) {
         if (settings.interestCategories.isEmpty()) {
             emptyList()
         } else {
-            apps.filter { it.category in settings.interestCategories }.take(14)
+            apps.filter { it.category in settings.interestCategories }
+                .shuffled(Random(daySeed + 2)).take(14)
         }
     }
     val categories = remember(apps) {

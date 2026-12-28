@@ -41,6 +41,7 @@ object WhatsNew {
                 "Floating liquid-glass tab bar",
                 "Theme presets (AMOLED, Graphite, Midnight, Deep Purple, Forest, Light) and 4 new accent colors",
                 "Redesigned Settings with grouped sections",
+                "Discover sections now rotate daily, so the home screen changes every day",
                 "New Other tab with built-in tools: APK extractor, QR share, device info and batch uninstaller"
             ),
             newTr = listOf(
@@ -48,6 +49,7 @@ object WhatsNew {
                 "Havada duran liquid glass sekme çubuğu",
                 "Tema presetleri (AMOLED, Grafit, Gece Mavisi, Derin Mor, Orman, Açık) ve 4 yeni vurgu rengi",
                 "Gruplu bölümlerle yenilenmiş Ayarlar ekranı",
+                "Keşfet bölümleri artık her gün değişiyor, ana ekran her gün farklı",
                 "Kendi araçlarıyla yeni Diğer sekmesi: APK çıkarıcı, QR ile paylaş, cihaz bilgisi ve toplu kaldırıcı"
             ),
             fixEn = listOf(
