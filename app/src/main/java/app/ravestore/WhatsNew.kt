@@ -42,7 +42,7 @@ object WhatsNew {
                 "Theme presets (AMOLED, Graphite, Midnight, Deep Purple, Forest, Light) and 4 new accent colors",
                 "Redesigned Settings with grouped sections",
                 "Discover sections now rotate daily, so the home screen changes every day",
-                "New Other tab with built-in tools: APK extractor, QR share, device info and batch uninstaller",
+                "New Other tab with built-in tools: APK extractor, QR share, device info and app sorter",
                 "Wi-Fi QR scanner: scan a Wi-Fi QR code with the camera or from the gallery and see its password"
             ),
             newTr = listOf(
@@ -51,7 +51,7 @@ object WhatsNew {
                 "Tema presetleri (AMOLED, Grafit, Gece Mavisi, Derin Mor, Orman, Açık) ve 4 yeni vurgu rengi",
                 "Gruplu bölümlerle yenilenmiş Ayarlar ekranı",
                 "Keşfet bölümleri artık her gün değişiyor, ana ekran her gün farklı",
-                "Kendi araçlarıyla yeni Diğer sekmesi: APK çıkarıcı, QR ile paylaş, cihaz bilgisi ve toplu kaldırıcı",
+                "Kendi araçlarıyla yeni Diğer sekmesi: APK çıkarıcı, QR ile paylaş, cihaz bilgisi ve uygulama sıralayıcı",
                 "Wi-Fi QR tarayıcı: Wi-Fi QR kodunu kamerayla veya galeriden tara, şifresini gör"
             ),
             fixEn = listOf(
