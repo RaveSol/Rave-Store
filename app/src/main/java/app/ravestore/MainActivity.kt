@@ -326,18 +326,18 @@ private fun DotFieldBackground(accent: Color) {
     }
 }
 
-/** Quiet scroll tick whenever a new row scrolls into view. */
+/** One tiny tick only when the list scrolls back to the very top. */
 @Composable
 private fun ScrollTickEffect(state: LazyListState) {
     LaunchedEffect(state) {
-        var lastIndex = state.firstVisibleItemIndex
-        snapshotFlow { state.firstVisibleItemIndex }.collect { index ->
-            if (index != lastIndex) {
-                // Index growing = scrolling down, shrinking = up;
-                // each direction gets its own pitch glide.
-                UiSounds.scrollTick(down = index > lastIndex)
-                lastIndex = index
-            }
+        var wasAtTop = state.firstVisibleItemIndex == 0 &&
+            state.firstVisibleItemScrollOffset == 0
+        snapshotFlow {
+            state.firstVisibleItemIndex == 0 &&
+                state.firstVisibleItemScrollOffset == 0
+        }.collect { atTop ->
+            if (atTop && !wasAtTop) UiSounds.scrollTick(down = false)
+            wasAtTop = atTop
         }
     }
 }
