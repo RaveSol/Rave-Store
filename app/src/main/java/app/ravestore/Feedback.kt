@@ -83,12 +83,10 @@ object UiSounds {
     // volume so loudness stays as before.
     // Orion-Store-like character: short soft blips, direction-aware
     // scroll glides (pitch rises scrolling up, falls scrolling down).
-    private val tapSound = Sound(listOf(Note(760.0, 620.0, 60)), 0.06)
-    private val tabSound = Sound(
-        listOf(Note(560.0, 560.0, 70), Note(840.0, 840.0, 110)), 0.06
-    )
-    private val scrollUpSound = Sound(listOf(Note(1050.0, 1500.0, 45)), 0.05)
-    private val scrollDownSound = Sound(listOf(Note(1500.0, 1050.0, 45)), 0.05)
+    private val tapSound = Sound(listOf(Note(420.0, 140.0, 60)), 0.10)
+    private val tabSound = Sound(listOf(Note(380.0, 520.0, 70)), 0.08)
+    private val scrollUpSound = Sound(listOf(Note(500.0, 300.0, 40)), 0.05)
+    private val scrollDownSound = Sound(listOf(Note(500.0, 300.0, 40)), 0.05)
     private val favoriteSound = Sound(
         listOf(Note(880.0, 880.0, 130), Note(1318.0, 1318.0, 150)), 0.10
     )
