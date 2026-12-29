@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- To open the system install screen for a downloaded APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- To open the system uninstall screen from Batch Uninstaller.
+         Without this, Android 9+ closes the uninstaller instantly
+         without showing the confirmation dialog. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- To see whether catalog apps are installed, and their versions.
          Explained in the README. -->
     <uses-permission

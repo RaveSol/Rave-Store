@@ -477,22 +477,6 @@ class MainActivity : ComponentActivity() {
                                     settings = preview.copy(onboardingDone = false)
                                 },
                                 onFinish = { finished ->
-                                    // Fresh install: mark this version's
-                                    // What's New notes as seen, so the
-                                    // dialog only appears after a real
-                                    // update (RaveStoreApp first composes
-                                    // right after onboarding finishes).
-                                    try {
-                                        @Suppress("DEPRECATION")
-                                        val currentCode = context.packageManager
-                                            .getPackageInfo(context.packageName, 0)
-                                            .versionCode
-                                        SettingsStore.saveLastSeenVersionCode(
-                                            context, currentCode
-                                        )
-                                    } catch (e: Exception) {
-                                        // Never block setup over release notes.
-                                    }
                                     updateSettings(finished.copy(onboardingDone = true))
                                 }
                             )
@@ -628,15 +612,8 @@ private fun RaveStoreApp(
             val lastSeen = SettingsStore.loadLastSeenVersionCode(context)
             if (currentCode > lastSeen) {
                 if (settings.onboardingDone) {
-                    val notes = WhatsNew.forUpdate(lastSeen, currentCode)
-                    if (notes.isEmpty()) {
-                        // No notes written for this version: record it
-                        // as seen instead of re-checking every launch.
-                        SettingsStore.saveLastSeenVersionCode(context, currentCode)
-                    } else {
-                        whatsNew = notes
-                        whatsNewVersionCode = currentCode
-                    }
+                    whatsNew = WhatsNew.forUpdate(lastSeen, currentCode)
+                    whatsNewVersionCode = currentCode
                 } else {
                     SettingsStore.saveLastSeenVersionCode(context, currentCode)
                 }
@@ -735,7 +712,6 @@ private fun RaveStoreApp(
         val app = detailApp ?: return
         CatalogStore.addCustom(context, app.copy(category = "Eklediklerim"))
         catalogVersion++
-        UiSounds.tap()
         AppMessages.show(context.getString(R.string.track_done_msg, app.name))
     }
 
@@ -757,7 +733,6 @@ private fun RaveStoreApp(
                 }
             )
         )
-        if (adding) UiSounds.favorite() else UiSounds.tap()
         AppMessages.show(
             context.getString(
                 if (adding) {
@@ -1010,7 +985,11 @@ private fun RaveStoreApp(
                     selectedTab = if (route is Route.TabRoute) tab else null,
                     updateCount = updateCount,
                     onTab = { t ->
-                        UiSounds.tab()
+                        // Sound only when actually switching tabs,
+                        // not when tapping the tab already open.
+                        if (t != tab || route !is Route.TabRoute) {
+                            UiSounds.tab()
+                        }
                         closeSubScreens()
                         goTab(t)
                     }
@@ -1717,7 +1696,6 @@ private fun AppTile(app: CatalogApp, onClick: () -> Unit) {
             .width(84.dp)
             .pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null) {
-                UiSounds.tap()
                 onClick()
             }
     ) {
@@ -1759,7 +1737,6 @@ private fun AppRow(
     val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = {
-            UiSounds.tap()
             onClick()
         },
         interactionSource = interaction,
@@ -1962,7 +1939,6 @@ private fun DiscoverScreen(
             Spacer(modifier = Modifier.height(16.dp))
             Surface(
                 onClick = {
-                    UiSounds.tap()
                     onSearchClick()
                 },
                 shape = RoundedCornerShape(16.dp),
@@ -2011,7 +1987,6 @@ private fun DiscoverScreen(
                     )
                 }
                 IconButton(onClick = {
-                    UiSounds.tap()
                     onFavorites()
                 }) {
                     if (favoriteApps.isNotEmpty()) {
@@ -2056,7 +2031,6 @@ private fun DiscoverScreen(
                     items(categories, key = { "catchip-${it.key}" }) { (category, count) ->
                         Surface(
                             onClick = {
-                                UiSounds.tap()
                                 onCategory(category)
                             },
                             shape = RoundedCornerShape(50),
@@ -2173,7 +2147,6 @@ private fun DiscoverScreen(
                         val interaction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
-                                UiSounds.tap()
                                 onOpen(app)
                             },
                             interactionSource = interaction,
@@ -2265,7 +2238,6 @@ private fun DiscoverScreen(
             val interaction = remember { MutableInteractionSource() }
             Surface(
                 onClick = {
-                    UiSounds.tap()
                     onCollection(collection)
                 },
                 interactionSource = interaction,
@@ -2395,7 +2367,6 @@ private fun DiscoverScreen(
                 item {
                     TextButton(
                         onClick = {
-                            UiSounds.tap()
                             showAllPopular = !showAllPopular
                         },
                         modifier = Modifier
@@ -2821,7 +2792,6 @@ private fun GitHubRepoRow(result: GitHubRepoResult, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = {
-            UiSounds.tap()
             onClick()
         },
         interactionSource = interaction,
@@ -3175,7 +3145,6 @@ private fun FavoritesScreen(
                     Spacer(modifier = Modifier.height(20.dp))
                     Button(
                         onClick = {
-                            UiSounds.tap()
                             onDiscover()
                         },
                         shape = RoundedCornerShape(14.dp)
@@ -3366,7 +3335,6 @@ private fun DetailScreen(
                 clipboard.setPrimaryClip(
                     ClipData.newPlainText(app.name, app.repoUrl)
                 )
-                UiSounds.tap()
                 AppMessages.show(context.getString(R.string.link_copied))
             }) {
                 Icon(
@@ -3464,7 +3432,6 @@ private fun DetailScreen(
                                 RoundedCornerShape(16.dp)
                             )
                             .clickable {
-                                UiSounds.tap()
                                 fullscreenShot = index
                             }
                     )
@@ -3506,7 +3473,6 @@ private fun DetailScreen(
         if (!loading) {
             OutlinedButton(
                 onClick = {
-                    UiSounds.tap()
                     showVersionSheet = true
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -3635,7 +3601,6 @@ private fun DetailScreen(
                                 status = context.getString(R.string.download_restarted)
                             }
                             else -> {
-                                UiSounds.tap()
                                 DownloadManager.enqueue(context, app, r)
                                 status = context.getString(
                                     R.string.download_started_status
@@ -3960,7 +3925,6 @@ private fun DetailScreen(
                                 Surface(
                                     onClick = {
                                         if (available) {
-                                            UiSounds.tap()
                                             release = option.release
                                             error = null
                                             status = null
@@ -4514,7 +4478,6 @@ private fun AddRepoScreen(onBack: () -> Unit, onAdded: () -> Unit) {
                                 "fastlane/metadata/android/en-US/images/icon.png"
                         )
                     )
-                    UiSounds.tap()
                     AppMessages.show(
                         context.getString(R.string.track_done_msg, repo)
                     )
@@ -4622,7 +4585,6 @@ private fun ThemePresetPicker(
                     val interaction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
-                            UiSounds.tap()
                             onChange(option)
                         },
                         interactionSource = interaction,
@@ -4722,7 +4684,6 @@ private fun AccentPicker(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                UiSounds.tap()
                                 onChange(option)
                             }
                             .padding(vertical = 6.dp)
@@ -5355,7 +5316,6 @@ internal fun ToolRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .clickable(interactionSource = interaction, indication = null) {
-                UiSounds.tap()
                 onClick()
             }
             .pressScale(interaction)
@@ -5859,7 +5819,6 @@ private fun CatalogDataSettings(
                     CatalogStore.exportJson(context, settings.favorites)
                 )
             )
-            UiSounds.tap()
             AppMessages.show(context.getString(R.string.export_copied))
             message = context.getString(R.string.export_copied)
             messageIsError = false
@@ -6045,7 +6004,6 @@ private fun GitHubSettings() {
                         R.string.github_token_saved_msg
                     )
                     messageIsError = false
-                    UiSounds.favorite()
                     AppMessages.show(message!!)
                 } catch (e: Exception) {
                     // Rejected token: do not keep it.

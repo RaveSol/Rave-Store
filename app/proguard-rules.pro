@@ -44,3 +44,8 @@
 # Source file names / line numbers help crash reports stay readable.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# ZXing QR decoding (Wi-Fi QR scanner): keep reader classes intact
+# under R8 so minified builds decode exactly like debug builds.
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**

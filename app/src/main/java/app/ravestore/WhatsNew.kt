@@ -34,6 +34,22 @@ object WhatsNew {
 
     private fun all(): List<ReleaseNotes> = listOf(
         notes(
+            versionCode = 22,
+            versionName = "1.2.1",
+            newEn = listOf(),
+            newTr = listOf(),
+            fixEn = listOf(
+                "Batch Uninstaller now actually uninstalls instead of skipping every app",
+                "Wi-Fi QR scanner reads photos from the gallery reliably",
+                "Tap sound only plays on the bottom tab buttons, and not when tapping the tab you are already on"
+            ),
+            fixTr = listOf(
+                "Toplu kaldırıcı artık uygulamaları gerçekten kaldırıyor, hepsini atlamıyor",
+                "Wi-Fi QR tarayıcı galerideki fotoğrafları güvenilir şekilde okuyor",
+                "Tıklama sesi sadece alttaki sekme tuşlarında çıkıyor, olduğun sekmenin tuşuna basınca çıkmıyor"
+            )
+        ),
+        notes(
             versionCode = 21,
             versionName = "1.2.0",
             newEn = listOf(

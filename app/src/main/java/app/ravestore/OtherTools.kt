@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
@@ -120,6 +121,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
+import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
@@ -130,6 +132,7 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -569,7 +572,6 @@ private fun ApkExtractorScreen(onBack: () -> Unit) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .clickable(enabled = extracting == null) {
-                            UiSounds.tap()
                             extracting = app.packageName
                             AppMessages.show(
                                 context.getString(
@@ -753,7 +755,6 @@ private fun QrShareScreen(
             Spacer(modifier = Modifier.height(10.dp))
             Button(
                 onClick = {
-                    UiSounds.tap()
                     val parsed = parseRepoLink(manualLink)
                     if (parsed == null) {
                         AppMessages.show(
@@ -783,7 +784,6 @@ private fun QrShareScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .clickable {
-                            UiSounds.tap()
                             onSelect(app.name, app.repoUrl)
                         }
                         .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -900,7 +900,6 @@ private fun QrResultScreen(name: String, url: String, onBack: () -> Unit) {
         Spacer(modifier = Modifier.height(18.dp))
         Button(
             onClick = {
-                UiSounds.tap()
                 scope.launch {
                     try {
                         val file = withContext(Dispatchers.IO) {
@@ -926,7 +925,6 @@ private fun QrResultScreen(name: String, url: String, onBack: () -> Unit) {
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedButton(
             onClick = {
-                UiSounds.tap()
                 copyToClipboard(context, name, url)
                 AppMessages.show(context.getString(R.string.link_copied))
             },
@@ -1132,7 +1130,6 @@ private fun DeviceInfoScreen(onBack: () -> Unit) {
 
         Button(
             onClick = {
-                UiSounds.tap()
                 val text = buildString {
                     appendLine("Device: ${info.model}")
                     appendLine("Android: ${info.androidVersion} (API ${info.apiLevel})")
@@ -1238,68 +1235,89 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
         ?: SortMode.LARGEST
 
     // Uninstall queue: Android confirms each removal separately, so
-    // launch one ACTION_DELETE, wait for the return, then the next.
+    // launch one uninstall dialog, wait for the return, then the next.
+    // Needs REQUEST_DELETE_PACKAGES in the manifest, otherwise the
+    // system uninstaller closes instantly without showing anything
+    // and every app would count as skipped.
     var queue by remember { mutableStateOf<List<DeviceApp>>(emptyList()) }
     var current by remember { mutableStateOf<DeviceApp?>(null) }
     var total by remember { mutableStateOf(0) }
     var removed by remember { mutableStateOf(0) }
     var skipped by remember { mutableStateOf(0) }
     val running = current != null
+    val scope = rememberCoroutineScope()
 
-    var launchNext by remember { mutableStateOf<() -> Unit>({}) }
+    fun finishQueue() {
+        current = null
+        queue = emptyList()
+        selected = emptySet()
+        refreshKey++
+        AppMessages.show(
+            context.getString(R.string.uninstaller_done, removed, skipped)
+        )
+    }
+
+    var launchNext by remember { mutableStateOf<(List<DeviceApp>) -> Unit>({}) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) {
+    ) { result ->
         val finished = current
-        if (finished != null) {
-            val stillInstalled = try {
-                context.packageManager.getPackageInfo(finished.packageName, 0)
-                true
-            } catch (e: Exception) {
-                false
-            }
-            if (stillInstalled) skipped++ else removed++
-        }
         val rest = queue.drop(1)
-        queue = rest
-        if (rest.isEmpty()) {
-            current = null
-            selected = emptySet()
-            refreshKey++
-            AppMessages.show(
-                context.getString(R.string.uninstaller_done, removed, skipped)
-            )
+        if (finished == null) {
+            if (rest.isEmpty()) finishQueue() else launchNext(rest)
         } else {
-            launchNext()
+            // The package can take a moment to actually disappear
+            // after the user confirms (especially on MIUI), so poll
+            // briefly before deciding removed vs skipped. A cancel
+            // result with the package still present is a skip.
+            scope.launch {
+                var stillInstalled = true
+                var attempts = 0
+                while (stillInstalled && attempts < 6) {
+                    stillInstalled = try {
+                        context.packageManager
+                            .getPackageInfo(finished.packageName, 0)
+                        true
+                    } catch (e: Exception) {
+                        false
+                    }
+                    if (stillInstalled) {
+                        attempts++
+                        // Only keep waiting if the user confirmed;
+                        // a plain cancel is an immediate skip.
+                        if (result.resultCode ==
+                            android.app.Activity.RESULT_OK
+                        ) {
+                            delay(400)
+                        } else {
+                            break
+                        }
+                    }
+                }
+                if (stillInstalled) skipped++ else removed++
+                if (rest.isEmpty()) finishQueue() else launchNext(rest)
+            }
         }
     }
-    launchNext = {
-        val next = queue.firstOrNull()
-        if (next != null) {
+    launchNext = { apps ->
+        val next = apps.firstOrNull()
+        if (next == null) {
+            finishQueue()
+        } else {
+            queue = apps
             current = next
             try {
                 launcher.launch(
                     Intent(
-                        Intent.ACTION_DELETE,
+                        Intent.ACTION_UNINSTALL_PACKAGE,
                         Uri.parse("package:${next.packageName}")
-                    )
+                    ).putExtra(Intent.EXTRA_RETURN_RESULT, true)
                 )
             } catch (e: Exception) {
                 // No uninstaller activity: count as skipped, move on.
                 skipped++
-                queue = queue.drop(1)
-                if (queue.isEmpty()) {
-                    current = null
-                    selected = emptySet()
-                    refreshKey++
-                    AppMessages.show(
-                        context.getString(
-                            R.string.uninstaller_done, removed, skipped
-                        )
-                    )
-                } else {
-                    launchNext()
-                }
+                val rest = apps.drop(1)
+                if (rest.isEmpty()) finishQueue() else launchNext(rest)
             }
         }
     }
@@ -1363,7 +1381,6 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Button(onClick = {
-                                UiSounds.tap()
                                 try {
                                     context.startActivity(
                                         Intent(
@@ -1394,7 +1411,6 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                         FilterChip(
                             selected = sort == mode,
                             onClick = {
-                                UiSounds.tap()
                                 sortName = mode.name
                             },
                             label = {
@@ -1431,7 +1447,6 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .clickable(enabled = !running) {
-                                UiSounds.tap()
                                 selected = if (checked) {
                                     selected - app.packageName
                                 } else {
@@ -1488,7 +1503,6 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                             checked = checked,
                             onCheckedChange = { isChecked ->
                                 if (!running) {
-                                    UiSounds.tap()
                                     selected = if (isChecked) {
                                         selected + app.packageName
                                     } else {
@@ -1534,7 +1548,6 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                         onClick = {
                             // Stop after the current system dialog:
                             // drop everything still queued behind it.
-                            UiSounds.tap()
                             queue = queue.take(1)
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -1552,7 +1565,6 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            UiSounds.tap()
                             val chosen = allApps.orEmpty()
                                 .filter { it.packageName in selected }
                             if (chosen.isEmpty()) {
@@ -1560,11 +1572,10 @@ private fun BatchUninstallerScreen(onBack: () -> Unit) {
                                     context.getString(R.string.uninstaller_none)
                                 )
                             } else {
-                                queue = chosen
                                 total = chosen.size
                                 removed = 0
                                 skipped = 0
-                                launchNext()
+                                launchNext(chosen)
                             }
                         },
                         enabled = selected.isNotEmpty(),
@@ -1678,12 +1689,25 @@ private fun parseWifiQr(text: String): WifiQr? {
 
 /** Loads a bitmap from [uri], downscaled and EXIF-rotated. */
 private fun loadBitmapForScan(context: Context, uri: Uri): Bitmap? {
-    val resolver = context.contentResolver
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, bounds)
+    // Read the bytes once and decode everything from memory.
+    // Opening the content stream repeatedly (bounds, bitmap, EXIF)
+    // is fragile with some gallery providers (MIUI included): a
+    // later open can return a different/empty stream and the whole
+    // scan silently becomes "not found".
+    val bytes = try {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    } catch (e: Exception) {
+        Log.w("WifiQr", "openInputStream failed: ${e.javaClass.simpleName}")
+        null
     } ?: return null
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    if (bytes.isEmpty()) return null
+
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        Log.w("WifiQr", "bounds decode failed")
+        return null
+    }
 
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1280) {
@@ -1693,23 +1717,25 @@ private fun loadBitmapForScan(context: Context, uri: Uri): Bitmap? {
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    var bitmap = resolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, options)
-    } ?: return null
+    var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        ?: return null
+
+    // getPixels() throws on HARDWARE bitmaps; force a software copy.
+    if (bitmap.config != Bitmap.Config.ARGB_8888) {
+        bitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+    }
 
     // Camera/gallery photos often store rotation only in EXIF.
     val rotation = try {
-        resolver.openInputStream(uri)?.use { input ->
-            when (ExifInterface(input).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-        } ?: 0f
+        when (ExifInterface(bytes.inputStream()).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
     } catch (e: Exception) {
         0f
     }
@@ -1718,6 +1744,9 @@ private fun loadBitmapForScan(context: Context, uri: Uri): Bitmap? {
         bitmap = Bitmap.createBitmap(
             bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
         )
+        if (bitmap.config != Bitmap.Config.ARGB_8888) {
+            bitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+        }
     }
     return bitmap
 }
@@ -1730,19 +1759,25 @@ private fun loadBitmapForScan(context: Context, uri: Uri): Bitmap? {
  * differently, and ZXing is sensitive to scale and binarization.
  * So try a bounded set of variants before giving up: the bitmap
  * as-is, downscaled copies, center crops (the QR is usually in
- * the middle), both binarizers, and inverted luminance.
+ * the middle), both binarizers, and inverted luminance. A fresh
+ * reader is used per attempt (a reused MultiFormatReader carries
+ * state between decodes), and QRCodeReader is tried directly too.
  */
 private fun decodeQr(bitmap: Bitmap): String? {
-    val hints = mapOf(
+    val hints: Map<DecodeHintType, Any> = mapOf(
         DecodeHintType.TRY_HARDER to true,
         DecodeHintType.ALSO_INVERTED to true,
         DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)
     )
-    val reader = MultiFormatReader()
 
     fun attempt(bmp: Bitmap): String? {
         val pixels = IntArray(bmp.width * bmp.height)
-        bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        try {
+            bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        } catch (e: Exception) {
+            Log.w("WifiQr", "getPixels failed: ${e.javaClass.simpleName}")
+            return null
+        }
         val source = RGBLuminanceSource(bmp.width, bmp.height, pixels)
         val binaries = listOf(
             BinaryBitmap(HybridBinarizer(source)),
@@ -1751,7 +1786,12 @@ private fun decodeQr(bitmap: Bitmap): String? {
         )
         for (binary in binaries) {
             try {
-                return reader.decode(binary, hints).text
+                return QRCodeReader().decode(binary, hints).text
+            } catch (e: Exception) {
+                // Try the next reader/binarization.
+            }
+            try {
+                return MultiFormatReader().decode(binary, hints).text
             } catch (e: Exception) {
                 // Try the next binarization.
             }
@@ -1798,6 +1838,7 @@ private fun decodeQr(bitmap: Bitmap): String? {
         )
         attempt(rotated)?.let { return it }
     }
+    Log.w("WifiQr", "no QR found in ${bitmap.width}x${bitmap.height} image")
     return null
 }
 
@@ -2100,7 +2141,6 @@ private fun WifiQrScannerScreen(onBack: () -> Unit) {
         } else {
             Button(
                 onClick = {
-                    UiSounds.tap()
                     try {
                         val dir = File(context.cacheDir, "shared")
                             .apply { mkdirs() }
@@ -2132,7 +2172,6 @@ private fun WifiQrScannerScreen(onBack: () -> Unit) {
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
                 onClick = {
-                    UiSounds.tap()
                     galleryLauncher.launch(
                         PickVisualMediaRequest(
                             ActivityResultContracts.PickVisualMedia.ImageOnly
