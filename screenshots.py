@@ -20,7 +20,12 @@ def tap_text(*texts):
     return False
 
 os.makedirs("screenshots", exist_ok=True)
-for _ in range(12):
+time.sleep(5)
+for _ in range(20):
+    # Dismiss system ANR dialog if it blocks the app
+    if tap_text("Wait"):
+        time.sleep(3)
+        continue
     if tap_text("Skip", "Get started", "Continue", "Next", "Done", "Start", "Finish", "Let's go", "Let's start", "Open the Store"):
         time.sleep(2)
     else:
