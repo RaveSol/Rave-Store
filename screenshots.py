@@ -26,6 +26,12 @@ for _ in range(12):
     else:
         break
 time.sleep(3)
+# Dismiss What's New dialog if shown
+for _ in range(3):
+    if tap_text("Got it", "Tamam", "OK", "Close"):
+        time.sleep(2)
+    else:
+        break
 
 def shot(name):
     subprocess.run(["adb", "shell", "screencap", "-p", f"/sdcard/{name}.png"])
